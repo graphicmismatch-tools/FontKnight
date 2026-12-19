@@ -1,0 +1,140 @@
+name: Build & test
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+env:
+  FLUTTER_VERSION: '3.50.3'
+
+jobs:
+  test:
+    name: Tests + font validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - name: Build sample fonts
+        run: dart run tool/build_sample.dart build/sample
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate with fontTools, HarfBuzz, FreeType and OTS
+        run: |
+          pip install fonttools uharfbuzz freetype-py opentype-sanitizer
+          python tool/validate_fonts.py build/sample
+          for f in build/sample/*.ttf build/sample/*.otf build/sample/*.woff; do python -m ots "$f"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sample-fonts
+          path: build/sample
+
+  linux:
+    name: Linux
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter build linux --release
+      - run: tar -czf FontKnight-linux-x64.tar.gz -C build/linux/x64/release bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FontKnight-linux-x64
+          path: FontKnight-linux-x64.tar.gz
+
+  windows:
+    name: Windows
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter build windows --release
+      - shell: pwsh
+        run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath FontKnight-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FontKnight-windows-x64
+          path: FontKnight-windows-x64.zip
+
+  macos:
+    name: macOS
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter build macos --release
+      - run: ditto -c -k --keepParent build/macos/Build/Products/Release/FontKnight.app FontKnight-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FontKnight-macos
+          path: FontKnight-macos.zip
+
+  android:
+    name: Android
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter build apk --release
+      - run: flutter build appbundle --release
+      - run: |
+          cp build/app/outputs/flutter-apk/app-release.apk FontKnight-android.apk
+          cp build/app/outputs/bundle/release/app-release.aab FontKnight-android.aab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FontKnight-android
+          path: |
+            FontKnight-android.apk
+            FontKnight-android.aab
+
+  release:
+    name: GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, macos, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/FontKnight-*

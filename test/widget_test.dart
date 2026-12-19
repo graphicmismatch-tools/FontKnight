@@ -37,4 +37,21 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 500)));
     await tester.pumpAndSettle();
   });
+
+  testWidgets('phone layout: every page builds without overflow', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 2.75;
+    addTearDown(tester.view.reset);
+    final state = AppState();
+    await tester.pumpWidget(FontKnightApp(state: state));
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationBar), findsOneWidget);
+    for (final icon in [Icons.tune_outlined, Icons.text_fields_outlined, Icons.visibility_outlined, Icons.folder_outlined, Icons.grid_on_outlined]) {
+      await tester.tap(find.byIcon(icon));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tester.takeException(), isNull);
+    }
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 500)));
+    await tester.pumpAndSettle();
+  });
 }

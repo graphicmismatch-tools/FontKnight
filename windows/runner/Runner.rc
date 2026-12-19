@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "io.fontknight" "\0"
-            VALUE "FileDescription", "fontknight" "\0"
+            VALUE "FileDescription", "FontKnight" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "fontknight" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 io.fontknight. All rights reserved." "\0"
             VALUE "OriginalFilename", "fontknight.exe" "\0"
-            VALUE "ProductName", "fontknight" "\0"
+            VALUE "ProductName", "FontKnight" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
