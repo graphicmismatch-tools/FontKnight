@@ -262,3 +262,67 @@ Uint8List _build(bool gpos, List<String> scripts, List<FeatureDef> featuresIn, L
   }
   return w.toBytes();
 }
+
+/// GPOS lookup type 3 (cursive attachment), format 1.
+/// [records]: glyph id -> (entry x,y or null, exit x,y or null), in font units.
+Uint8List cursivePos(Map<int, ((int, int)?, (int, int)?)> records) {
+  final gids = records.keys.toList()..sort();
+  final w = ByteWriter();
+  w.u16(1);
+  final covAt = w.length;
+  w.u16(0);
+  w.u16(gids.length);
+  final fieldPos = <int>[];
+  for (var i = 0; i < gids.length; i++) {
+    fieldPos.add(w.length);
+    w.u16(0); // entry anchor offset
+    w.u16(0); // exit anchor offset
+  }
+  for (var i = 0; i < gids.length; i++) {
+    final (entry, exit) = records[gids[i]]!;
+    for (final (k, a) in [(0, entry), (2, exit)]) {
+      if (a == null) continue;
+      w.setU16(fieldPos[i] + k, w.length);
+      w.u16(1);
+      w.i16(a.$1);
+      w.i16(a.$2);
+    }
+  }
+  w.setU16(covAt, w.length);
+  w.bytes(coverageTable(gids));
+  return w.toBytes();
+}
+
+/// GSUB lookup type 6 (chaining context), format 3: one input position.
+/// [backtrack] is in logical order (furthest first); it is reversed as the spec requires.
+Uint8List chainContextSubst({
+  required List<List<int>> backtrack,
+  required List<int> input,
+  required List<List<int>> lookahead,
+  required int substLookupIndex,
+}) {
+  final w = ByteWriter();
+  w.u16(3);
+  final covs = <List<int>>[];
+  final covPos = <int>[];
+  void covList(List<List<int>> sets) {
+    w.u16(sets.length);
+    for (final s in sets) {
+      covPos.add(w.length);
+      covs.add((s.toSet().toList()..sort()));
+      w.u16(0);
+    }
+  }
+
+  covList(backtrack.reversed.toList());
+  covList([input]);
+  covList(lookahead);
+  w.u16(1); // seqLookupCount
+  w.u16(0); // sequenceIndex
+  w.u16(substLookupIndex);
+  for (var i = 0; i < covs.length; i++) {
+    w.setU16(covPos[i], w.length);
+    w.bytes(coverageTable(covs[i]));
+  }
+  return w.toBytes();
+}

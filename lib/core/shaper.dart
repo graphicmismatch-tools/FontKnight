@@ -8,7 +8,7 @@ class ShapeOptions {
   Set<String> features;
   bool kerning;
   ShapeOptions({Set<String>? features, this.kerning = true})
-    : features = features ?? {'liga', 'rlig', 'calt', 'init', 'medi', 'fina', 'isol'};
+    : features = features ?? {'liga', 'rlig', 'calt', 'clig', 'curs', 'init', 'medi', 'fina', 'isol'};
 }
 
 class ShapedLine {
@@ -100,17 +100,63 @@ ShapedLine shapeLine(Project p, String text, ShapeOptions o) {
     seq = out;
   }
 
-  // 5. visual order + positioning with kerning
+  // 5. contextual alternates (chaining context), grouped by feature like the GSUB builder
+  final ctxFeatures = p.contextRules.map((r) => r.feature).where(o.features.contains).toSet().toList()..sort();
+  for (final f in ctxFeatures) {
+    final rules = [
+      for (final r in p.contextRules)
+        if (r.feature == f) (r, p.contextMapping(r)),
+    ];
+    for (var i = 0; i < seq.length; i++) {
+      final g = seq[i];
+      if (g == null) continue;
+      for (final (r, map) in rules) {
+        final rep = map[g.name];
+        if (rep == null) continue;
+        bool matchAt(int at, String ref) => at >= 0 && at < seq.length && seq[at] != null && p.membersOf(ref).contains(seq[at]!.name);
+        var ok = true;
+        for (var k = 0; k < r.backtrack.length && ok; k++) {
+          ok = matchAt(i - r.backtrack.length + k, r.backtrack[k]);
+        }
+        for (var k = 0; k < r.lookahead.length && ok; k++) {
+          ok = matchAt(i + 1 + k, r.lookahead[k]);
+        }
+        if (ok) {
+          seq[i] = p.glyph(rep);
+          break;
+        }
+      }
+    }
+  }
+
+  // 6. visual order + positioning: kerning, then cursive attachment overrides
   final visual = rtl ? seq.reversed.toList() : seq;
   final placed = <PositionedGlyph>[];
   var x = 0;
+  var y = 0;
   Glyph? prev;
+  final curs = o.features.contains('curs');
   final fallback = p.glyphForChar(0x3F) ?? (p.glyphs.isNotEmpty ? p.glyphs.first : null);
   for (final g0 in visual) {
     final g = g0 ?? fallback;
     if (g == null) continue;
-    if (o.kerning && prev != null) x += p.kernValue(prev.name, g.name);
-    placed.add(PositionedGlyph(g, x));
+    // in RTL the visually previous glyph is the logically following one
+    final from = rtl ? g : prev, to = rtl ? prev : g;
+    if (curs && prev != null && from?.exit != null && to?.entry != null) {
+      final ex = from!.exit!, en = to!.entry!;
+      if (!rtl) {
+        x = placed.last.x + (ex.x + from.xOffset) - (en.x + to.xOffset);
+        y = placed.last.y + ex.y - en.y;
+      } else {
+        // prev (visually left) = logical next glyph [to]; place [from] so its exit meets to's entry
+        x = placed.last.x + (en.x + to.xOffset) - (ex.x + from.xOffset);
+        y = placed.last.y + en.y - ex.y;
+      }
+    } else {
+      if (o.kerning && prev != null) x += p.kernValue(prev.name, g.name);
+      y = 0;
+    }
+    placed.add(PositionedGlyph(g, x, y));
     x += p.advanceOf(g);
     prev = g;
   }

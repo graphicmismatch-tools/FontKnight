@@ -1,30 +1,40 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fontknight/main.dart';
+import 'package:fontknight/ui/app_state.dart';
+import 'package:fontknight/ui/editor_canvas.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fontknight/main.dart';
-
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('app starts, draws a pixel and undoes it', (tester) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final state = AppState();
+    await tester.pumpWidget(FontKnightApp(state: state));
+    await tester.pumpAndSettle();
+    expect(find.text('Glyphs'), findsWidgets);
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
-
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
+    final g = state.glyph!;
+    final before = g.pixels.where((v) => v != 0).length;
+    final canvas = find.byType(EditorCanvas);
+    final topLeft = tester.getTopLeft(canvas);
+    // cell (2, 1) of the glyph grid: the canvas has a 2-cell margin left and 1 cell on top
+    final cell = state.cellSize;
+    await tester.tapAt(topLeft + Offset((2 + 2.5) * cell, (1 + 1.5) * cell), kind: PointerDeviceKind.mouse);
     await tester.pump();
+    expect(g.pixels.where((v) => v != 0).length, before + 1);
+    state.undo();
+    expect(state.glyph!.pixels.where((v) => v != 0).length, before);
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    // every page builds
+    for (final label in ['Font', 'Typography', 'Preview', 'Files', 'Glyphs']) {
+      await tester.tap(find.text(label).first);
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    expect(tester.takeException(), isNull);
+    // let the live-preview font loader finish (it schedules a relayout when fonts change)
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 500)));
+    await tester.pumpAndSettle();
   });
 }

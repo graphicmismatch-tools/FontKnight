@@ -34,8 +34,10 @@ class FontMeta {
   String license = '';
   String url = '';
   String description = 'Made with FontKnight';
+  bool italic = false;
 
   Map<String, dynamic> toJson() => {
+    'italic': italic,
     'family': family,
     'style': style,
     'version': version,
@@ -54,6 +56,7 @@ class FontMeta {
     license = j['license'] ?? '';
     url = j['url'] ?? '';
     description = j['description'] ?? '';
+    italic = j['italic'] ?? false;
   }
 }
 
@@ -67,6 +70,10 @@ class Metrics {
   int defaultWidth = 5;
   int unitsPerPixel = 0; // 0 = automatic
   bool monospace = false;
+
+  /// Italic slant: rows per 1 pixel of horizontal shift (0 = upright). Used for the slant
+  /// tool and the font's italic angle / caret slope.
+  int slant = 0;
 
   int get descent => height - baseline;
 
@@ -90,6 +97,7 @@ class Metrics {
     'defaultWidth': defaultWidth,
     'unitsPerPixel': unitsPerPixel,
     'monospace': monospace,
+    'slant': slant,
   };
   void fromJson(Map<String, dynamic> j) {
     height = j['height'] ?? height;
@@ -101,6 +109,8 @@ class Metrics {
     defaultWidth = j['defaultWidth'] ?? defaultWidth;
     unitsPerPixel = j['unitsPerPixel'] ?? 0;
     monospace = j['monospace'] ?? false;
+    slant = j['slant'] ?? 0;
+    slant = j['slant'] ?? 0;
   }
 }
 
@@ -132,6 +142,10 @@ class Glyph {
   int xOffset = 0;
   List<Component> components = [];
 
+  /// Cursive attachment (pixel cell coordinates in this glyph's grid). The next glyph's
+  /// entry pixel is placed exactly on this glyph's exit pixel.
+  Anchor? entry, exit;
+
   Glyph({required this.name, List<int>? unicodes, required this.width, required int height})
     : unicodes = unicodes ?? [],
       pixels = Uint8List(width * height);
@@ -146,6 +160,46 @@ class Glyph {
     if (unicodes.isEmpty) return name;
     return String.fromCharCode(unicodes.first);
   }
+}
+
+class Anchor {
+  int x, y;
+  Anchor(this.x, this.y);
+  Map<String, dynamic> toJson() => {'x': x, 'y': y};
+  static Anchor? fromJson(dynamic j) => j == null ? null : Anchor(j['x'], j['y']);
+  Anchor copy() => Anchor(x, y);
+}
+
+/// Contextual alternate: replace [target] by [replacement] when preceded by [backtrack]
+/// and followed by [lookahead]. Each entry is a glyph name or @class.
+/// [replacement] is a glyph name, or a suffix starting with '.' (e.g. ".high": a -> a.high).
+class ContextRule {
+  List<String> backtrack;
+  String target;
+  List<String> lookahead;
+  String replacement;
+  String feature;
+  ContextRule({
+    this.backtrack = const [],
+    required this.target,
+    this.lookahead = const [],
+    required this.replacement,
+    this.feature = 'calt',
+  });
+  Map<String, dynamic> toJson() => {
+    'backtrack': backtrack,
+    'target': target,
+    'lookahead': lookahead,
+    'replacement': replacement,
+    'feature': feature,
+  };
+  static ContextRule fromJson(Map j) => ContextRule(
+    backtrack: (j['backtrack'] as List? ?? []).cast<String>().toList(),
+    target: j['target'],
+    lookahead: (j['lookahead'] as List? ?? []).cast<String>().toList(),
+    replacement: j['replacement'],
+    feature: j['feature'] ?? 'calt',
+  );
 }
 
 class KernPair {
@@ -207,6 +261,7 @@ class Project {
   final Map<String, List<String>> kernClasses = {};
   final List<Ligature> ligatures = [];
   final List<Substitution> substitutions = [];
+  final List<ContextRule> contextRules = [];
   final List<String> presets = [];
 
   final Map<String, Glyph> _byName = {};
@@ -255,6 +310,7 @@ class Project {
     kerning.removeWhere((k) => k.left == name || k.right == name);
     ligatures.removeWhere((l) => l.glyph == name || l.components.contains(name));
     substitutions.removeWhere((s) => s.from == name || s.to == name);
+    contextRules.removeWhere((r) => r.target == name || r.replacement == name || r.backtrack.contains(name) || r.lookahead.contains(name));
     for (final g in glyphs) {
       g.components.removeWhere((c) => c.glyph == name);
     }
@@ -283,6 +339,12 @@ class Project {
       s.from = r(s.from);
       s.to = r(s.to);
     }
+    for (final c in contextRules) {
+      c.target = r(c.target);
+      c.replacement = r(c.replacement);
+      c.backtrack = c.backtrack.map(r).toList();
+      c.lookahead = c.lookahead.map(r).toList();
+    }
     for (final gg in glyphs) {
       for (final c in gg.components) {
         c.glyph = r(c.glyph);
@@ -293,6 +355,20 @@ class Project {
     }
     reindex();
     return true;
+  }
+
+  /// Glyph names matched by a glyph name or @class reference.
+  List<String> membersOf(String ref) =>
+      ref.startsWith('@') ? (kernClasses[ref.substring(1)] ?? const []).where(hasGlyph).toList() : (hasGlyph(ref) ? [ref] : const []);
+
+  /// target -> replacement mapping of a contextual rule (only pairs where both exist).
+  Map<String, String> contextMapping(ContextRule r) {
+    final out = <String, String>{};
+    for (final t in membersOf(r.target)) {
+      final rep = r.replacement.startsWith('.') ? '$t${r.replacement}' : r.replacement;
+      if (hasGlyph(rep) && rep != t) out[t] = rep;
+    }
+    return out;
   }
 
   int advanceOf(Glyph g) {
@@ -433,6 +509,7 @@ class Project {
       'kernClasses': kernClasses,
       'ligatures': ligatures.map((l) => l.toJson()).toList(),
       'substitutions': substitutions.map((s) => s.toJson()).toList(),
+      'contextRules': contextRules.map((r) => r.toJson()).toList(),
       'glyphs': glyphs.map((g) {
         final rows = <String>[];
         for (var y = 0; y < h; y++) {
@@ -450,6 +527,8 @@ class Project {
           if (g.advance != null) 'advance': g.advance,
           if (g.xOffset != 0) 'xOffset': g.xOffset,
           if (g.components.isNotEmpty) 'components': g.components.map((c) => c.toJson()).toList(),
+          if (g.entry != null) 'entry': g.entry!.toJson(),
+          if (g.exit != null) 'exit': g.exit!.toJson(),
           'rows': rows,
         };
       }).toList(),
@@ -478,6 +557,9 @@ class Project {
     for (final s in (j['substitutions'] ?? []) as List) {
       p.substitutions.add(Substitution(s['from'], s['to'], s['feature']));
     }
+    for (final r in (j['contextRules'] ?? []) as List) {
+      p.contextRules.add(ContextRule.fromJson(r as Map));
+    }
     final h = p.metrics.height;
     for (final gd in (j['glyphs'] ?? []) as List) {
       final unis = ((gd['unicodes'] ?? []) as List).map<int>((u) {
@@ -487,6 +569,8 @@ class Project {
       final g = Glyph(name: gd['name'], unicodes: unis, width: gd['width'], height: h);
       g.advance = gd['advance'];
       g.xOffset = gd['xOffset'] ?? 0;
+      g.entry = Anchor.fromJson(gd['entry']);
+      g.exit = Anchor.fromJson(gd['exit']);
       for (final c in (gd['components'] ?? []) as List) {
         g.components.add(Component(c['glyph'], c['dx'], c['dy']));
       }
@@ -550,6 +634,22 @@ class BitmapOps {
     final o = Uint8List(w * h);
     for (var y = 0; y < h; y++) {
       o.setRange((h - 1 - y) * w, (h - y) * w, px, y * w);
+    }
+    return o;
+  }
+
+  /// Italic shear: rows above [baseline] shift right by 1 px every [rowsPerPx] rows
+  /// (rows below the baseline shift left), keeping the baseline row fixed.
+  static Uint8List slant(Uint8List px, int w, int h, int baseline, int rowsPerPx, {bool reverse = false}) {
+    final o = Uint8List(w * h);
+    for (var y = 0; y < h; y++) {
+      final up = baseline - 1 - y; // rows above the baseline row
+      var dx = up >= 0 ? up ~/ rowsPerPx : -((-up + rowsPerPx - 1) ~/ rowsPerPx);
+      if (reverse) dx = -dx;
+      for (var x = 0; x < w; x++) {
+        final nx = x + dx;
+        if (nx >= 0 && nx < w) o[y * w + nx] = px[y * w + x];
+      }
     }
     return o;
   }

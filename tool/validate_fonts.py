@@ -53,6 +53,30 @@ for fn in ['sample.ttf', 'sample.otf', 'sample-dots.ttf', 'sample-dots.otf', 'sa
     check(names == ['uni00E9'], f'precomposed é -> {names}')
     check('COLR' in f and 'CPAL' in f, 'COLR/CPAL colour layers')
 
+# Pixel cursive: cursive attachment (GPOS curs) + contextual alternates (GSUB calt) + italic flags
+def shape_pos(path, text, features=None):
+    font = hb.Font(hb.Face(hb.Blob.from_file_path(path)))
+    buf = hb.Buffer(); buf.add_str(text); buf.guess_segment_properties()
+    hb.shape(font, buf, features or {})
+    x, out = 0, []
+    for info, pos in zip(buf.glyph_infos, buf.glyph_positions):
+        out.append((font.glyph_to_string(info.codepoint), x + pos.x_offset, pos.y_offset))
+        x += pos.x_advance
+    return out
+for fn in ['cursive.ttf', 'cursive.otf']:
+    path = os.path.join(d, fn)
+    print(fn)
+    f = TTFont(path); f.saveXML(io.StringIO())
+    u = f['head'].unitsPerEm // 12
+    got = shape_pos(path, 'moon lime')
+    names = [g[0] for g in got]
+    check(names == ['uni006D', 'uni006F', 'uni006F.high', 'uni006E.high', 'space', 'uni006C', 'uni0069', 'uni006D', 'uni0065'], f'calt high-entry alternates -> {names}')
+    xs = [g[1] // u for g in got]
+    check(xs == [0, 7, 11, 15, 22, 26, 29, 31, 38], f'cursive joins match engine positions -> {xs}')
+    got = shape_pos(path, 'on', {'calt': False})
+    check(got[1][2] == 4 * u and got[1][1] == 4 * u, f'cursive vertical attach (exit high -> entry low): {got}')
+    check(f['post'].italicAngle < 0 and f['OS/2'].fsSelection & 1 and f['head'].macStyle & 2, 'italic flags')
+
 # Raster check with FreeType: render "Hi" at native size and look at the pixels
 import freetype
 face = freetype.Face(os.path.join(d, 'sample.ttf'))

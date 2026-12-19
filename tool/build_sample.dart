@@ -6,6 +6,7 @@ import 'package:fontknight/core/sfnt.dart';
 import 'package:fontknight/core/presets.dart';
 import 'package:fontknight/core/model.dart';
 import 'package:fontknight/core/bitmap_export.dart';
+import 'package:fontknight/core/shaper.dart';
 
 void main(List<String> args) {
   final out = args.isEmpty ? 'build/sample' : args.first;
@@ -33,4 +34,16 @@ void main(List<String> args) {
   File('$out/sample.fontknight.json').writeAsStringSync(p.toJsonString());
   final re = Project.fromJsonString(p.toJsonString());
   stdout.writeln('roundtrip glyphs: ${re.glyphs.length}');
+
+  // pixel cursive demo (cursive attachment + contextual alternates + italic flags)
+  final c = createCursiveDemo();
+  c.meta.italic = true;
+  c.metrics.slant = 3;
+  final rc = Project.fromJsonString(c.toJsonString()); // exercise serialisation of anchors/rules
+  File('$out/cursive.ttf').writeAsBytesSync(buildFont(rc).bytes);
+  File('$out/cursive.otf').writeAsBytesSync(buildFont(rc, FontBuildOptions(format: OutlineFormat.cff)).bytes);
+  final shaped = shapeLine(rc, 'moon lime', ShapeOptions());
+  stdout.writeln('engine shaping: ${shaped.glyphs.map((g) => '${g.glyph.name}@${g.x},${g.y}').join(' ')}');
+  final (w, h, rgba) = renderTextRgba(rc, shaped.glyphs, scale: 4, ink: 0xff000000, bg: 0xffffffff);
+  File('$out/cursive_engine.png').writeAsBytesSync(encodePng(w, h, rgba));
 }

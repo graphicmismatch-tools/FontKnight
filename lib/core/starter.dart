@@ -959,3 +959,177 @@ void loadStarterGlyphs(Project p) {
     p.addGlyph(g);
   }
 }
+
+// ---------------- pixel cursive demo ----------------
+// Each entry: rows for x-height rows 5..9 (plus optional ascender rows 3..4 given with "@3"),
+// entry/exit anchors as pixel cells. Letters join on the baseline; "o" exits at the top,
+// so a contextual rule (calt) swaps the next letter for its ".high" form that enters at the top.
+const String _cursiveData = r'''
+n entry=0,9 exit=5,9
+.###..
+.#..#.
+.#..#.
+.#..#.
+##..##
+
+n.high entry=0,5 exit=5,9
+####..
+.#..#.
+.#..#.
+.#..#.
+.#..##
+
+u entry=0,9 exit=5,9
+.#..#.
+.#..#.
+.#..#.
+.#..#.
+#.##.#
+
+u.high entry=0,5 exit=5,9
+##..#.
+.#..#.
+.#..#.
+.#..#.
+..##.#
+
+o entry=0,9 exit=4,5
+..###
+.#..#
+.#..#
+.#..#
+#.##.
+
+o.high entry=0,5 exit=4,5
+#.###
+.#..#
+.#..#
+.#..#
+..##.
+
+i @3 entry=0,9 exit=2,9
+.#.
+...
+.#.
+.#.
+.#.
+.#.
+#.#
+
+i.high @3 entry=0,5 exit=2,9
+.#.
+...
+##.
+.#.
+.#.
+.#.
+..#
+
+e entry=0,9 exit=4,9
+..##.
+.#..#
+.###.
+.#...
+#.###
+
+e.high entry=0,5 exit=4,9
+####.
+.#..#
+.###.
+.#...
+..###
+
+l @3 entry=0,9 exit=3,9
+..#.
+.#.#
+.#.#
+.##.
+.#..
+.#..
+#.##
+
+l.high @3 entry=0,5 exit=3,9
+..#.
+.#.#
+##.#
+.##.
+.#..
+.#..
+..##
+
+m entry=0,9 exit=7,9
+.##.##..
+.#.#..#.
+.#.#..#.
+.#.#..#.
+##.#..##
+
+m.high entry=0,5 exit=7,9
+###.##..
+.#.#..#.
+.#.#..#.
+.#.#..#.
+.#.#..##
+''';
+
+/// A small connected-script ("pixel cursive") demo built on the starter font.
+Project createCursiveDemo() {
+  final p = createStarterProject(family: 'Knight Script');
+  p.ligatures.removeWhere((l) => l.glyph == 'f_i');
+  p.removeGlyph('f_i');
+  final h = p.metrics.height;
+  for (final block in _cursiveData.trim().split(RegExp(r'\n\s*\n'))) {
+    final lines = block.split('\n');
+    final head = lines.first.trim().split(RegExp(r'\s+'));
+    final rows = lines.skip(1).map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+    final key = head.first;
+    var start = 5;
+    Anchor? entry, exit;
+    for (final opt in head.skip(1)) {
+      if (opt.startsWith('@')) start = int.parse(opt.substring(1));
+      if (opt.startsWith('entry=')) {
+        final v = opt.substring(6).split(',').map(int.parse).toList();
+        entry = Anchor(v[0], v[1]);
+      }
+      if (opt.startsWith('exit=')) {
+        final v = opt.substring(5).split(',').map(int.parse).toList();
+        exit = Anchor(v[0], v[1]);
+      }
+    }
+    final base = key.split('.').first;
+    final cp = base.runes.first;
+    final name = key.contains('.') ? '${glyphNameFor(cp)}.${key.split('.').last}' : glyphNameFor(cp);
+    var g = p.glyph(name);
+    if (g == null) {
+      g = p.newGlyph(name: name, unicodes: key.contains('.') ? [] : [cp], width: rows.first.length);
+      p.addGlyph(g);
+    }
+    p.setGlyphWidth(g, rows.first.length);
+    g.pixels.fillRange(0, g.pixels.length, 0);
+    g.components.clear();
+    for (var y = 0; y < rows.length; y++) {
+      for (var x = 0; x < rows[y].length; x++) {
+        if (rows[y][x] == '#') g.set(x, y + start, h, 1);
+      }
+    }
+    g.entry = entry;
+    g.exit = exit;
+  }
+  String n(String ch) => glyphNameFor(ch.runes.first);
+  p.kernClasses['join'] = [for (final c in 'nuoielm'.split('')) n(c)];
+  p.kernClasses['highExit'] = [n('o'), '${n('o')}.high'];
+  p.contextRules.add(ContextRule(backtrack: ['@highExit'], target: '@join', replacement: '.high'));
+  // accented letters built from these keep joining (anchors are inherited)
+  for (final g in p.glyphs) {
+    if (g.components.isNotEmpty && g.components.first.dx == 0) {
+      final base = p.glyph(g.components.first.glyph);
+      if (base != null && (base.entry != null || base.exit != null)) {
+        p.setGlyphWidth(g, base.width);
+        g.entry = base.entry?.copy();
+        g.exit = base.exit?.copy();
+      }
+    }
+  }
+  p.reindex();
+  return p;
+}

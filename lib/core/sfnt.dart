@@ -1,5 +1,6 @@
 // TrueType (.ttf) / OpenType-CFF (.otf) / WOFF font builder.
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:io' show ZLibEncoder;
 import 'dart:typed_data';
 
@@ -181,7 +182,7 @@ BuiltFont buildFont(Project p, [FontBuildOptions? opts]) {
   head.i16(all.yMin);
   head.i16(all.xMax);
   head.i16(all.yMax);
-  head.u16(0); // macStyle
+  head.u16(p.meta.italic ? 0x0002 : 0); // macStyle
   head.u16(m.height.clamp(6, 255)); // lowestRecPPEM: native pixel size
   head.i16(2);
   head.i16(1); // long loca
@@ -198,8 +199,8 @@ BuiltFont buildFont(Project p, [FontBuildOptions? opts]) {
   hhea.i16(minLsb);
   hhea.i16(minRsb);
   hhea.i16(xMaxExtent);
-  hhea.i16(1);
-  hhea.i16(0);
+  hhea.i16(m.slant > 0 ? m.slant : 1); // caretSlopeRise
+  hhea.i16(m.slant > 0 ? 1 : 0); // caretSlopeRun
   hhea.i16(0);
   for (var i = 0; i < 4; i++) {
     hhea.i16(0);
@@ -247,7 +248,7 @@ BuiltFont buildFont(Project p, [FontBuildOptions? opts]) {
   // ---- post ----
   final post = ByteWriter();
   post.u32(isCff ? 0x00030000 : 0x00020000);
-  post.u32(0); // italic angle
+  post.fixed(m.slant > 0 ? -math.atan(1 / m.slant) * 180 / math.pi : 0); // italic angle
   post.i16(-u); // underline position
   post.i16(u); // underline thickness
   post.u32(m.monospace ? 1 : 0);
@@ -292,15 +293,34 @@ BuiltFont buildFont(Project p, [FontBuildOptions? opts]) {
     pairs.add((l, r, k.value * u));
   }
   pairs.sort((a, b) => a.$1 != b.$1 ? a.$1.compareTo(b.$1) : a.$2.compareTo(b.$2));
-  if (opts.includeLayout && pairs.isNotEmpty) {
-    tables['GPOS'] = buildLayoutTable(
-      gpos: true,
-      scripts: scriptList,
-      features: [
-        FeatureDef('kern', [0]),
-      ],
-      lookups: [Lookup(2, pairPos(pairs))],
-    );
+  if (opts.includeLayout) {
+    final gposLookups = <Lookup>[];
+    final gposFeatures = <FeatureDef>[];
+    if (pairs.isNotEmpty) {
+      gposFeatures.add(FeatureDef('kern', [gposLookups.length]));
+      gposLookups.add(Lookup(2, pairPos(pairs)));
+    }
+    // cursive attachment: entry/exit anchors (cell bottom-left corners, so pixels coincide)
+    final ltr = <int, ((int, int)?, (int, int)?)>{}, rtl = <int, ((int, int)?, (int, int)?)>{};
+    for (final g in p.glyphs) {
+      if (g.entry == null && g.exit == null) continue;
+      (int, int)? conv(Anchor? a) => a == null ? null : ((a.x + g.xOffset) * u, (m.baseline - a.y - 1) * u);
+      final isRtl = _isRtlGlyph(p, g);
+      (isRtl ? rtl : ltr)[nameToGid[g.name]!] = (conv(g.entry), conv(g.exit));
+    }
+    final cursLookups = <int>[];
+    if (ltr.isNotEmpty) {
+      cursLookups.add(gposLookups.length);
+      gposLookups.add(Lookup(3, [cursivePos(ltr)]));
+    }
+    if (rtl.isNotEmpty) {
+      cursLookups.add(gposLookups.length);
+      gposLookups.add(Lookup(3, [cursivePos(rtl)], flag: 0x0001)); // RightToLeft
+    }
+    if (cursLookups.isNotEmpty) gposFeatures.add(FeatureDef('curs', cursLookups));
+    if (gposLookups.isNotEmpty) {
+      tables['GPOS'] = buildLayoutTable(gpos: true, scripts: scriptList, features: gposFeatures, lookups: gposLookups);
+    }
   }
   if (opts.includeKernTable && pairs.isNotEmpty) {
     final kp = pairs.length > 10920 ? pairs.sublist(0, 10920) : pairs;
@@ -358,6 +378,37 @@ BuiltFont buildFont(Project p, [FontBuildOptions? opts]) {
       features.add(FeatureDef(f, [lookups.length]));
       lookups.add(Lookup(4, [ligatureSubst(ligsByFeature[f]!)]));
     }
+    // contextual alternates (chaining context, e.g. cursive joins): one lookup per feature,
+    // one subtable per rule; each rule points at its own (feature-less) single substitution.
+    List<int>? gidsOf(String ref) {
+      final m = p.membersOf(ref).map((n) => nameToGid[n]).whereType<int>().toList();
+      return m.isEmpty ? null : m;
+    }
+
+    final rulesByFeature = <String, List<(List<List<int>>, Map<int, int>, List<List<int>>)>>{};
+    for (final r in p.contextRules) {
+      final map = <int, int>{};
+      p.contextMapping(r).forEach((a, b) => map[nameToGid[a]!] = nameToGid[b]!);
+      final bt = r.backtrack.map(gidsOf).toList(), la = r.lookahead.map(gidsOf).toList();
+      if (map.isEmpty || bt.any((x) => x == null) || la.any((x) => x == null)) {
+        warnings.add('Contextual rule for ${r.target} skipped (unknown glyphs or empty class).');
+        continue;
+      }
+      rulesByFeature.putIfAbsent(r.feature, () => []).add((bt.cast<List<int>>(), map, la.cast<List<int>>()));
+    }
+    final ctxFeatures = rulesByFeature.keys.toList()..sort();
+    var nextRef = lookups.length + ctxFeatures.length;
+    final refLookups = <Lookup>[];
+    for (final f in ctxFeatures) {
+      final subs = <Uint8List>[];
+      for (final (bt, map, la) in rulesByFeature[f]!) {
+        subs.add(chainContextSubst(backtrack: bt, input: map.keys.toList(), lookahead: la, substLookupIndex: nextRef++));
+        refLookups.add(Lookup(1, [singleSubst(map)]));
+      }
+      features.add(FeatureDef(f, [lookups.length]));
+      lookups.add(Lookup(6, subs));
+    }
+    lookups.addAll(refLookups);
     if (lookups.isNotEmpty) {
       tables['GSUB'] = buildLayoutTable(gpos: false, scripts: scriptList, features: features, lookups: lookups);
     }
@@ -407,6 +458,13 @@ BuiltFont buildFont(Project p, [FontBuildOptions? opts]) {
   }
 
   return BuiltFont(_assemble(tables, isCff), tables, isCff, warnings);
+}
+
+bool _isRtlGlyph(Project p, Glyph g) {
+  bool rtlCp(int cp) => (cp >= 0x590 && cp <= 0x8FF) || (cp >= 0xFB1D && cp <= 0xFEFF);
+  if (g.unicodes.any(rtlCp)) return true;
+  final base = p.glyph(g.name.split('.').first);
+  return base != null && base.unicodes.any(rtlCp);
 }
 
 void _writeSimpleGlyph(ByteWriter w, _G g) {
@@ -680,6 +738,10 @@ Uint8List _os2(Project p, Iterable<int> cps, int u, Bounds all, int avgWidth, in
     if (l.components.length > maxContext) maxContext = l.components.length;
   }
   if (p.kerning.isNotEmpty && maxContext < 2) maxContext = 2;
+  for (final r in p.contextRules) {
+    final n = r.backtrack.length + 1 + r.lookahead.length;
+    if (n > maxContext) maxContext = n;
+  }
 
   final w = ByteWriter();
   w.u16(4);
@@ -704,7 +766,7 @@ Uint8List _os2(Project p, Iterable<int> cps, int u, Bounds all, int avgWidth, in
     w.u32(r);
   }
   w.tag('FKNT');
-  w.u16(0x40 | 0x80); // REGULAR | USE_TYPO_METRICS
+  w.u16((p.meta.italic ? 0x01 : 0x40) | 0x80); // ITALIC or REGULAR, USE_TYPO_METRICS
   w.u16(first > last ? 0x20 : first);
   w.u16(first > last ? 0x20 : last);
   w.i16(asc);

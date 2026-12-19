@@ -1,0 +1,994 @@
+import 'dart:typed_data';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../core/model.dart';
+import '../core/presets.dart';
+import '../core/unicode_data.dart';
+import 'app_state.dart';
+import 'editor_canvas.dart';
+import 'pixel_paint.dart';
+import 'widgets.dart';
+
+class GlyphsPage extends StatelessWidget {
+  const GlyphsPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, c) {
+        if (c.maxWidth >= 1100) {
+          return const Row(
+            children: [
+              SizedBox(width: 300, child: GlyphBrowser()),
+              VerticalDivider(width: 1),
+              Expanded(child: EditorArea()),
+              VerticalDivider(width: 1),
+              SizedBox(width: 300, child: GlyphProperties()),
+            ],
+          );
+        }
+        if (c.maxWidth >= 700) {
+          return const Row(
+            children: [
+              SizedBox(width: 250, child: GlyphBrowser()),
+              VerticalDivider(width: 1),
+              Expanded(child: EditorArea(propertiesButton: true)),
+            ],
+          );
+        }
+        return const Column(
+          children: [
+            SizedBox(height: 92, child: GlyphBrowser(horizontal: true)),
+            Divider(height: 1),
+            Expanded(child: EditorArea(propertiesButton: true)),
+          ],
+        );
+      },
+    );
+  }
+}
+
+// ---------------- glyph browser ----------------
+class GlyphBrowser extends StatefulWidget {
+  final bool horizontal;
+  const GlyphBrowser({super.key, this.horizontal = false});
+  @override
+  State<GlyphBrowser> createState() => _GlyphBrowserState();
+}
+
+class _GlyphBrowserState extends State<GlyphBrowser> {
+  String _filter = '';
+  String _block = 'all';
+  bool _onlyEmpty = false;
+
+  List<Glyph> _visible(AppState s) {
+    final p = s.project;
+    Iterable<Glyph> gs = p.glyphs;
+    if (_block == 'unmapped') {
+      gs = gs.where((g) => g.unicodes.isEmpty);
+    } else if (_block != 'all') {
+      final b = blockById(_block);
+      if (b != null) {
+        final set = b.codepoints.toSet();
+        final names = gs.where((g) => g.unicodes.any(set.contains)).map((g) => g.name).toSet();
+        // include derived glyphs (e.g. uni0628.init)
+        gs = gs.where((g) => names.contains(g.name) || names.contains(g.name.split('.').first));
+      }
+    }
+    if (_onlyEmpty) gs = gs.where((g) => p.isEmpty(g) && !g.unicodes.contains(0x20));
+    final f = _filter.trim();
+    if (f.isNotEmpty) {
+      final lower = f.toLowerCase();
+      gs = gs.where(
+        (g) =>
+            g.name.toLowerCase().contains(lower) ||
+            g.unicodes.any((cp) => String.fromCharCode(cp) == f || cpLabel(cp).toLowerCase().contains(lower.replaceFirst('u+', ''))),
+      );
+    }
+    return gs.toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final glyphs = _visible(s);
+    final scheme = Theme.of(context).colorScheme;
+    final blocks = s.project.presets.map(blockById).whereType<CharBlock>().toList();
+
+    Widget tile(Glyph g) {
+      final selected = g.name == s.selected;
+      final empty = s.project.isEmpty(g);
+      return Tooltip(
+        message: '${g.name}${g.unicodes.isEmpty ? '' : '  ${g.unicodes.map(cpLabel).join(' ')}'}',
+        waitDuration: const Duration(milliseconds: 600),
+        child: InkWell(
+          onTap: () => s.select(g.name),
+          borderRadius: BorderRadius.circular(6),
+          child: Container(
+            decoration: BoxDecoration(
+              color: selected ? scheme.primaryContainer : scheme.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: selected ? scheme.primary : Colors.transparent, width: 2),
+            ),
+            padding: const EdgeInsets.all(3),
+            child: Column(
+              children: [
+                Expanded(
+                  child: empty
+                      ? Center(
+                          child: Text(
+                            g.unicodes.isEmpty ? '·' : String.fromCharCode(g.unicodes.first),
+                            style: TextStyle(color: scheme.onSurface.withValues(alpha: 0.25), fontSize: 18),
+                          ),
+                        )
+                      : GlyphThumb(project: s.project, glyph: g, revision: s.revision, ink: scheme.onSurface),
+                ),
+                Text(
+                  g.unicodes.isEmpty ? g.name : String.fromCharCode(g.unicodes.first),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final filters = Padding(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              decoration: const InputDecoration(
+                isDense: true,
+                prefixIcon: Icon(Icons.search, size: 18),
+                hintText: 'Find glyph',
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (v) => setState(() => _filter = v),
+            ),
+          ),
+          const SizedBox(width: 4),
+          PopupMenuButton<String>(
+            tooltip: 'Filter by character set',
+            icon: Icon(Icons.filter_list, color: _block != 'all' || _onlyEmpty ? scheme.primary : null),
+            onSelected: (v) => setState(() {
+              if (v == 'empty') {
+                _onlyEmpty = !_onlyEmpty;
+              } else {
+                _block = v;
+              }
+            }),
+            itemBuilder: (_) => [
+              CheckedPopupMenuItem(value: 'all', checked: _block == 'all', child: const Text('All glyphs')),
+              for (final b in blocks) CheckedPopupMenuItem(value: b.id, checked: _block == b.id, child: Text(b.name)),
+              CheckedPopupMenuItem(
+                value: 'unmapped',
+                checked: _block == 'unmapped',
+                child: const Text('Unmapped (ligatures, alternates, forms)'),
+              ),
+              const PopupMenuDivider(),
+              CheckedPopupMenuItem(value: 'empty', checked: _onlyEmpty, child: const Text('Only empty glyphs (to do)')),
+            ],
+          ),
+          IconButton(tooltip: 'Add glyph', icon: const Icon(Icons.add_box_outlined), onPressed: () => addGlyphDialog(context, s)),
+        ],
+      ),
+    );
+
+    if (widget.horizontal) {
+      return Row(
+        children: [
+          IconButton(tooltip: 'Add glyph', icon: const Icon(Icons.add_box_outlined), onPressed: () => addGlyphDialog(context, s)),
+          Expanded(
+            child: ListView.builder(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.all(6),
+              itemCount: glyphs.length,
+              itemBuilder: (_, i) => Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: SizedBox(width: 60, child: tile(glyphs[i])),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    return Column(
+      children: [
+        filters,
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            children: [Text('${glyphs.length} of ${s.project.glyphs.length} glyphs', style: Theme.of(context).textTheme.bodySmall)],
+          ),
+        ),
+        Expanded(
+          child: GridView.builder(
+            padding: const EdgeInsets.all(8),
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 64,
+              mainAxisSpacing: 4,
+              crossAxisSpacing: 4,
+              childAspectRatio: 0.85,
+            ),
+            itemCount: glyphs.length,
+            itemBuilder: (_, i) => tile(glyphs[i]),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+Future<void> addGlyphDialog(BuildContext context, AppState s) async {
+  final c = TextEditingController();
+  final r = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Add glyph'),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: c,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: 'Characters, U+XXXX code(s), or a glyph name', border: OutlineInputBorder()),
+              onSubmitted: (v) => Navigator.pop(ctx, v),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Examples:  ßŁŒ   (adds 3 glyphs)\nU+2665   or   U+E000-U+E00F   (code points / ranges)\nheart.big   (an unmapped glyph for ligatures or alternates)',
+              style: TextStyle(fontSize: 12),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Add')),
+      ],
+    ),
+  );
+  if (r == null || r.trim().isEmpty || !context.mounted) return;
+  final p = s.project;
+  s.beginProjectEdit();
+  final t = r.trim();
+  final cps = <int>[];
+  final rangeRe = RegExp(r'U\+([0-9A-Fa-f]{2,6})(?:\s*-\s*U\+([0-9A-Fa-f]{2,6}))?', caseSensitive: false);
+  if (rangeRe.hasMatch(t)) {
+    for (final m in rangeRe.allMatches(t)) {
+      final a = int.parse(m.group(1)!, radix: 16);
+      final b = m.group(2) == null ? a : int.parse(m.group(2)!, radix: 16);
+      for (var cp = a; cp <= b && cp - a < 5000; cp++) {
+        cps.add(cp);
+      }
+    }
+  } else if (RegExp(r'^[A-Za-z_][A-Za-z0-9._]{1,}$').hasMatch(t) && t.runes.length > 1 && t.contains(RegExp(r'[._]'))) {
+    final g = p.addGlyph(p.newGlyph(name: t));
+    s.select(g.name);
+    s.touch();
+    return;
+  } else {
+    cps.addAll(t.runes.where((r) => r != 0x20 || t == ' '));
+  }
+  String? last;
+  var added = 0;
+  for (final cp in cps) {
+    if (p.glyphForChar(cp) != null) {
+      last = p.glyphForChar(cp)!.name;
+      continue;
+    }
+    final g = p.addGlyph(p.newGlyph(unicodes: [cp]));
+    last = g.name;
+    added++;
+  }
+  autoComposeAccents(p, cps);
+  if (last != null) s.selected = last;
+  s.touch();
+  if (context.mounted) toast(context, added == 0 ? 'Already in the font' : 'Added $added glyph${added == 1 ? '' : 's'}');
+}
+
+// ---------------- editor area ----------------
+class EditorArea extends StatelessWidget {
+  final bool propertiesButton;
+  const EditorArea({super.key, this.propertiesButton = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final g = s.glyph;
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      children: [
+        EditorToolbar(propertiesButton: propertiesButton),
+        const Divider(height: 1),
+        Expanded(
+          child: Container(
+            color: scheme.surfaceContainerLowest,
+            child: LayoutBuilder(
+              builder: (context, c) {
+                if (s.autoZoom && g != null) {
+                  final adv = s.project.advanceOf(g);
+                  final cols = [g.width, adv - g.xOffset].reduce((a, b) => a > b ? a : b) + 4;
+                  s.cellSize = ((c.maxHeight - 24) / (s.project.metrics.height + 2))
+                      .clamp(6.0, (c.maxWidth - 24) / cols)
+                      .clamp(6.0, 64.0)
+                      .floorToDouble();
+                }
+                return Center(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: SingleChildScrollView(padding: const EdgeInsets.all(12), child: const EditorCanvas()),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+        if (g != null) _ContextStrip(glyph: g),
+      ],
+    );
+  }
+}
+
+class _ContextStrip extends StatelessWidget {
+  final Glyph glyph;
+  const _ContextStrip({required this.glyph});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final ch = glyph.unicodes.isEmpty ? null : String.fromCharCode(glyph.unicodes.first);
+    String text;
+    if (ch == null) {
+      // unmapped: show the ligature input if any
+      final lig = s.project.ligatures.where((l) => l.glyph == glyph.name).firstOrNull;
+      text = lig == null ? '' : lig.components.map((n) => s.project.glyph(n)?.label ?? '').join();
+      text = text.isEmpty ? '' : 'H$text H  o$text o';
+    } else {
+      final cp = glyph.unicodes.first;
+      final upper = ch.toUpperCase() == ch && ch.toLowerCase() != ch;
+      final digit = cp >= 0x30 && cp <= 0x39;
+      final ctx = digit ? '0' : (upper ? 'H' : 'n');
+      final ctx2 = digit ? '1' : (upper ? 'O' : 'o');
+      text = '$ctx$ch$ctx$ch$ctx  $ctx2$ch$ctx2$ch$ctx2';
+    }
+    return Container(
+      width: double.infinity,
+      color: scheme.surfaceContainer,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            Text('In context  ', style: Theme.of(context).textTheme.labelSmall),
+            if (text.isNotEmpty)
+              PixelText(project: s.project, text: text, scale: 3, ink: scheme.onSurface, revision: s.revision)
+            else
+              Text('(unmapped glyph: use it in a ligature or alternate)', style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class EditorToolbar extends StatelessWidget {
+  final bool propertiesButton;
+  const EditorToolbar({super.key, this.propertiesButton = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final g = s.glyph;
+    final h = s.project.metrics.height;
+
+    Widget toolBtn(Tool t, IconData icon, String tip) => IconButton(
+      tooltip: tip,
+      isSelected: s.tool == t,
+      style: IconButton.styleFrom(
+        backgroundColor: s.tool == t ? scheme.primaryContainer : null,
+        foregroundColor: s.tool == t ? scheme.onPrimaryContainer : null,
+      ),
+      icon: Icon(icon),
+      onPressed: () {
+        s.tool = t;
+        s.touch(markDirty: false);
+      },
+    );
+
+    void op(Uint8List Function(Uint8List px, int w, int h) f) {
+      if (g == null) return;
+      s.beginGlyphEdit(g);
+      g.pixels = f(g.pixels, g.width, h);
+      s.touch();
+    }
+
+    final swatches = <Widget>[];
+    for (var i = 1; i < s.project.palette.length; i++) {
+      final c = paletteColor(s.project, i, scheme.onSurface);
+      final sel = s.color == i;
+      swatches.add(
+        Tooltip(
+          message: i == 1 ? 'Ink (follows text colour)' : s.project.palette[i]!,
+          child: GestureDetector(
+            onTap: () {
+              s.color = i;
+              if (s.tool == Tool.eraser) s.tool = Tool.pencil;
+              s.touch(markDirty: false);
+            },
+            child: Container(
+              width: 22,
+              height: 22,
+              margin: const EdgeInsets.symmetric(horizontal: 2),
+              decoration: BoxDecoration(
+                color: c,
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: sel ? scheme.primary : scheme.outlineVariant, width: sel ? 3 : 1),
+              ),
+              child: i == 1 ? Icon(Icons.text_fields, size: 14, color: scheme.surface) : null,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Material(
+      color: scheme.surfaceContainer,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        child: Row(
+          children: [
+            toolBtn(Tool.pencil, Icons.edit, 'Pencil (B) — right-click erases'),
+            toolBtn(Tool.eraser, Icons.auto_fix_normal, 'Eraser (E)'),
+            toolBtn(Tool.line, Icons.show_chart, 'Line (L)'),
+            toolBtn(Tool.rect, Icons.crop_square, 'Rectangle (R)'),
+            toolBtn(Tool.rectFill, Icons.square, 'Filled rectangle'),
+            toolBtn(Tool.ellipse, Icons.circle_outlined, 'Ellipse (O)'),
+            toolBtn(Tool.fill, Icons.format_color_fill, 'Fill (G)'),
+            toolBtn(Tool.picker, Icons.colorize, 'Pick colour (I)'),
+            toolBtn(Tool.move, Icons.open_with, 'Move pixels (M)'),
+            toolBtn(Tool.entryAnchor, Icons.login, 'Cursive entry anchor: where the previous letter connects (tap again to remove)'),
+            toolBtn(Tool.exitAnchor, Icons.logout, 'Cursive exit anchor: where the next letter connects'),
+            const SizedBox(width: 8),
+            ...swatches,
+            const SizedBox(width: 8),
+            IconButton(
+              tooltip: 'Mirror drawing (symmetry)',
+              isSelected: s.mirrorX,
+              icon: const Icon(Icons.flip),
+              style: IconButton.styleFrom(backgroundColor: s.mirrorX ? scheme.tertiaryContainer : null),
+              onPressed: () {
+                s.mirrorX = !s.mirrorX;
+                s.touch(markDirty: false);
+              },
+            ),
+            PopupMenuButton<String>(
+              tooltip: 'Transform',
+              icon: const Icon(Icons.transform),
+              onSelected: (v) {
+                switch (v) {
+                  case 'left':
+                    op((px, w, h) => BitmapOps.shift(px, w, h, -1, 0));
+                  case 'right':
+                    op((px, w, h) => BitmapOps.shift(px, w, h, 1, 0));
+                  case 'up':
+                    op((px, w, h) => BitmapOps.shift(px, w, h, 0, -1));
+                  case 'down':
+                    op((px, w, h) => BitmapOps.shift(px, w, h, 0, 1));
+                  case 'flipH':
+                    op(BitmapOps.flipH);
+                  case 'flipV':
+                    op(BitmapOps.flipV);
+                  case 'bold':
+                    op(BitmapOps.bold);
+                  case 'slant':
+                    op(
+                      (px, w, h) =>
+                          BitmapOps.slant(px, w, h, s.project.metrics.baseline, s.project.metrics.slant > 0 ? s.project.metrics.slant : 3),
+                    );
+                  case 'unslant':
+                    op(
+                      (px, w, h) => BitmapOps.slant(
+                        px,
+                        w,
+                        h,
+                        s.project.metrics.baseline,
+                        s.project.metrics.slant > 0 ? s.project.metrics.slant : 3,
+                        reverse: true,
+                      ),
+                    );
+                  case 'outline':
+                    op((px, w, h) => BitmapOps.outline(px, w, h, s.color));
+                  case 'clear':
+                    op((px, w, h) => Uint8List(w * h));
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'left', child: Text('Shift left  ←')),
+                PopupMenuItem(value: 'right', child: Text('Shift right  →')),
+                PopupMenuItem(value: 'up', child: Text('Shift up  ↑')),
+                PopupMenuItem(value: 'down', child: Text('Shift down  ↓')),
+                PopupMenuDivider(),
+                PopupMenuItem(value: 'flipH', child: Text('Flip horizontally')),
+                PopupMenuItem(value: 'flipV', child: Text('Flip vertically')),
+                PopupMenuItem(value: 'bold', child: Text('Embolden (+1 px)')),
+                PopupMenuItem(value: 'slant', child: Text('Slant (italicize)')),
+                PopupMenuItem(value: 'unslant', child: Text('Un-slant')),
+                PopupMenuItem(value: 'outline', child: Text('Add outline in current colour')),
+                PopupMenuDivider(),
+                PopupMenuItem(value: 'clear', child: Text('Clear glyph')),
+              ],
+            ),
+            IconButton(
+              tooltip: 'Grid',
+              isSelected: s.showGrid,
+              icon: const Icon(Icons.grid_on),
+              onPressed: () {
+                s.showGrid = !s.showGrid;
+                s.touch(markDirty: false);
+              },
+            ),
+            IconButton(
+              tooltip: 'Guides (baseline, x-height, advance)',
+              isSelected: s.showGuides,
+              icon: const Icon(Icons.straighten),
+              onPressed: () {
+                s.showGuides = !s.showGuides;
+                s.touch(markDirty: false);
+              },
+            ),
+            IconButton(
+              tooltip: 'Zoom out',
+              icon: const Icon(Icons.zoom_out),
+              onPressed: () {
+                s.autoZoom = false;
+                s.cellSize = (s.cellSize / 1.25).clamp(6, 96);
+                s.touch(markDirty: false);
+              },
+            ),
+            IconButton(
+              tooltip: 'Zoom in',
+              icon: const Icon(Icons.zoom_in),
+              onPressed: () {
+                s.autoZoom = false;
+                s.cellSize = (s.cellSize * 1.25).clamp(6, 96);
+                s.touch(markDirty: false);
+              },
+            ),
+            IconButton(
+              tooltip: 'Fit to window',
+              isSelected: s.autoZoom,
+              icon: const Icon(Icons.fit_screen),
+              onPressed: () {
+                s.autoZoom = true;
+                s.touch(markDirty: false);
+              },
+            ),
+            IconButton(tooltip: 'Previous glyph ( [ )', icon: const Icon(Icons.chevron_left), onPressed: () => stepGlyph(s, -1)),
+            IconButton(tooltip: 'Next glyph ( ] )', icon: const Icon(Icons.chevron_right), onPressed: () => stepGlyph(s, 1)),
+            if (propertiesButton)
+              IconButton(
+                tooltip: 'Glyph properties',
+                icon: const Icon(Icons.tune),
+                onPressed: () => showModalBottomSheet(
+                  context: context,
+                  isScrollControlled: true,
+                  showDragHandle: true,
+                  builder: (_) => AppScope(
+                    state: s,
+                    child: const SizedBox(height: 520, child: GlyphProperties()),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+void stepGlyph(AppState s, int d) {
+  final gs = s.project.glyphs;
+  if (gs.isEmpty) return;
+  final i = gs.indexWhere((g) => g.name == s.selected);
+  s.select(gs[((i < 0 ? 0 : i) + d) % gs.length].name);
+}
+
+// ---------------- properties ----------------
+class GlyphProperties extends StatelessWidget {
+  const GlyphProperties({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    final g = s.glyph;
+    final p = s.project;
+    if (g == null) return const SizedBox();
+    final t = Theme.of(context).textTheme;
+    final ligs = p.ligatures.where((l) => l.glyph == g.name).toList();
+    final subsFrom = p.substitutions.where((x) => x.from == g.name).toList();
+    final subsTo = p.substitutions.where((x) => x.to == g.name).toList();
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text(g.unicodes.isEmpty ? g.name : '${String.fromCharCode(g.unicodes.first)}  ${g.name}', style: t.titleLarge),
+        const SizedBox(height: 4),
+        Text(g.unicodes.isEmpty ? 'Unmapped glyph' : g.unicodes.map(cpLabel).join(', '), style: t.bodySmall),
+        const SizedBox(height: 16),
+        IntStepper(
+          label: 'Width (pixels)',
+          value: g.width,
+          min: 1,
+          max: 256,
+          onChanged: (v) {
+            s.beginGlyphEdit(g);
+            p.setGlyphWidth(g, v);
+            s.touch();
+          },
+        ),
+        IntStepper(
+          label: 'Advance ${g.advance == null ? '(auto)' : ''}',
+          value: p.advanceOf(g),
+          min: 0,
+          max: 512,
+          tooltip: 'Horizontal distance to the next glyph. Auto = width + letter spacing.',
+          onChanged: (v) {
+            s.beginGlyphEdit(g);
+            g.advance = v;
+            s.touch();
+          },
+        ),
+        IntStepper(
+          label: 'X offset',
+          value: g.xOffset,
+          min: -64,
+          max: 64,
+          tooltip: 'Shift the drawing relative to the pen position (e.g. negative for combining marks or a "j" tail).',
+          onChanged: (v) {
+            s.beginGlyphEdit(g);
+            g.xOffset = v;
+            s.touch();
+          },
+        ),
+        Wrap(
+          spacing: 8,
+          children: [
+            TextButton.icon(
+              icon: const Icon(Icons.fit_screen, size: 18),
+              label: const Text('Fit width'),
+              onPressed: () {
+                final bv = p.resolve(g);
+                final b = bitmapBox(bv.pixels, bv.width, bv.height);
+                if (b == null) return;
+                s.beginGlyphEdit(g);
+                p.flatten(g);
+                g.pixels = BitmapOps.shift(g.pixels, g.width, p.metrics.height, -b.x0, 0);
+                p.setGlyphWidth(g, b.x1 - b.x0 + 1);
+                s.touch();
+              },
+            ),
+            if (g.advance != null)
+              TextButton.icon(
+                icon: const Icon(Icons.restart_alt, size: 18),
+                label: const Text('Auto advance'),
+                onPressed: () {
+                  s.beginGlyphEdit(g);
+                  g.advance = null;
+                  s.touch();
+                },
+              ),
+          ],
+        ),
+        const Divider(height: 24),
+        Text('Cursive connection', style: t.titleSmall),
+        const SizedBox(height: 4),
+        Text(
+          'For connected scripts (pixel cursive, Arabic): the next letter is placed so its entry pixel lands on this exit pixel. '
+          'Use the entry/exit tools in the toolbar to place them.',
+          style: t.bodySmall,
+        ),
+        for (final (label, a, isEntry) in [('Entry', g.entry, true), ('Exit', g.exit, false)])
+          Row(
+            children: [
+              SizedBox(width: 56, child: Text(label)),
+              Expanded(child: Text(a == null ? 'none' : 'column ${a.x}, row ${a.y} (${p.metrics.baseline - 1 - a.y} above baseline)')),
+              if (a != null)
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.close),
+                  onPressed: () {
+                    s.beginGlyphEdit(g);
+                    if (isEntry) {
+                      g.entry = null;
+                    } else {
+                      g.exit = null;
+                    }
+                    s.touch();
+                  },
+                ),
+            ],
+          ),
+        Wrap(
+          spacing: 8,
+          children: [
+            TextButton.icon(
+              icon: const Icon(Icons.horizontal_rule, size: 18),
+              label: const Text('Baseline joins'),
+              onPressed: () {
+                s.beginGlyphEdit(g);
+                g.entry = Anchor(0, p.metrics.baseline - 1);
+                g.exit = Anchor(g.width - 1, p.metrics.baseline - 1);
+                s.touch();
+              },
+            ),
+            if (g.entry != null || g.exit != null)
+              TextButton.icon(
+                icon: const Icon(Icons.copy_all, size: 18),
+                label: const Text('Copy to all lowercase'),
+                onPressed: () async {
+                  if (!await confirm(
+                    context,
+                    'Copy anchors?',
+                    'Every a–z glyph gets the same entry/exit rows (exit column = its right edge).',
+                  ))
+                    return;
+                  s.beginProjectEdit();
+                  for (var cp = 0x61; cp <= 0x7A; cp++) {
+                    final o = p.glyphForChar(cp);
+                    if (o == null) continue;
+                    o.entry = g.entry == null ? null : Anchor(g.entry!.x, g.entry!.y);
+                    o.exit = g.exit == null ? null : Anchor(o.width - 1 - (g.width - 1 - g.exit!.x), g.exit!.y);
+                  }
+                  s.touch();
+                },
+              ),
+          ],
+        ),
+        const Divider(height: 24),
+        Text('Onion skin / reference', style: t.titleSmall),
+        const SizedBox(height: 6),
+        _GlyphPickerField(
+          hint: 'Show another glyph faintly (e.g. o)',
+          value: s.onionGlyph,
+          onChanged: (n) {
+            s.onionGlyph = n;
+            s.touch(markDirty: false);
+          },
+        ),
+        const Divider(height: 24),
+        Text('Components', style: t.titleSmall),
+        const SizedBox(height: 4),
+        Text('Composite glyphs reuse other glyphs (e.g. é = e + ´) and update automatically when those change.', style: t.bodySmall),
+        for (final c in g.components)
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text('${p.glyph(c.glyph)?.label ?? c.glyph}  (${c.glyph})'),
+            subtitle: Text('offset ${c.dx}, ${c.dy}'),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final (icon, dx, dy) in [
+                  (Icons.arrow_left, -1, 0),
+                  (Icons.arrow_right, 1, 0),
+                  (Icons.arrow_drop_up, 0, -1),
+                  (Icons.arrow_drop_down, 0, 1),
+                ])
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(icon),
+                    onPressed: () {
+                      s.beginGlyphEdit(g);
+                      c.dx += dx;
+                      c.dy += dy;
+                      s.touch();
+                    },
+                  ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.close),
+                  onPressed: () {
+                    s.beginGlyphEdit(g);
+                    g.components.remove(c);
+                    s.touch();
+                  },
+                ),
+              ],
+            ),
+          ),
+        Wrap(
+          spacing: 8,
+          children: [
+            TextButton.icon(
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('Add component'),
+              onPressed: () async {
+                final r = await promptText(context, 'Add component', hint: 'Glyph or character, e.g. e  or  uni0301');
+                if (r == null) return;
+                final ref = resolveGlyphRef(p, r);
+                if (ref == null || ref.startsWith('@') || ref == g.name) {
+                  if (context.mounted) toast(context, 'Glyph not found', error: true);
+                  return;
+                }
+                s.beginGlyphEdit(g);
+                g.components.add(Component(ref, 0, 0));
+                s.touch();
+              },
+            ),
+            if (g.components.isNotEmpty)
+              TextButton.icon(
+                icon: const Icon(Icons.call_split, size: 18),
+                label: const Text('Decompose'),
+                onPressed: () {
+                  s.beginGlyphEdit(g);
+                  p.flatten(g);
+                  s.touch();
+                },
+              ),
+            if (g.unicodes.isNotEmpty && decompose(g.unicodes.first) != null)
+              TextButton.icon(
+                icon: const Icon(Icons.auto_awesome, size: 18),
+                label: const Text('Auto-build accent'),
+                onPressed: () {
+                  s.beginGlyphEdit(g);
+                  g.components.clear();
+                  g.pixels.fillRange(0, g.pixels.length, 0);
+                  final n = autoComposeAccents(p, [g.unicodes.first]);
+                  s.touch();
+                  if (n == 0) toast(context, 'Draw the base letter and the accent (combining mark) first.');
+                },
+              ),
+          ],
+        ),
+        if (ligs.isNotEmpty || subsFrom.isNotEmpty || subsTo.isNotEmpty) ...[
+          const Divider(height: 24),
+          Text('Typography', style: t.titleSmall),
+          for (final l in ligs) Text('Ligature (${l.feature}): ${l.components.map((n) => p.glyph(n)?.label ?? n).join(' + ')}'),
+          for (final x in subsFrom) Text('${x.feature}: becomes ${x.to}'),
+          for (final x in subsTo) Text('${x.feature}: alternate of ${x.from}'),
+        ],
+        const Divider(height: 24),
+        Text('Glyph', style: t.titleSmall),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              icon: const Icon(Icons.drive_file_rename_outline, size: 18),
+              label: const Text('Rename'),
+              onPressed: () async {
+                final r = await promptText(context, 'Rename glyph', initial: g.name);
+                if (r == null) return;
+                s.beginProjectEdit();
+                final old = g.name;
+                if (p.renameGlyph(old, r)) {
+                  s.selected = g.name;
+                  s.touch();
+                } else if (context.mounted) {
+                  toast(context, 'Name already used or invalid', error: true);
+                }
+              },
+            ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.numbers, size: 18),
+              label: const Text('Unicode'),
+              onPressed: () async {
+                final r = await promptText(
+                  context,
+                  'Unicode mapping',
+                  initial: g.unicodes.map(cpLabel).join(' '),
+                  hint: 'U+0041 U+0391 … (empty = unmapped)',
+                );
+                if (r == null) return;
+                final cps = RegExp(r'[0-9A-Fa-f]{2,6}')
+                    .allMatches(r.replaceAll(RegExp(r'U\+', caseSensitive: false), ' '))
+                    .map((m) => int.parse(m.group(0)!, radix: 16))
+                    .toList();
+                s.beginGlyphEdit(g);
+                g.unicodes = cps;
+                p.reindex();
+                s.touch();
+              },
+            ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.copy, size: 18),
+              label: const Text('Duplicate'),
+              onPressed: () {
+                s.beginProjectEdit();
+                final d = p.newGlyph(name: '${g.name}.alt', width: g.width);
+                d.pixels = Uint8List.fromList(g.pixels);
+                d.advance = g.advance;
+                d.xOffset = g.xOffset;
+                d.components = g.components.map((c) => Component(c.glyph, c.dx, c.dy)).toList();
+                d.entry = g.entry?.copy();
+                d.exit = g.exit?.copy();
+                p.addGlyph(d);
+                s.selected = d.name;
+                s.touch();
+              },
+            ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.content_paste, size: 18),
+              label: const Text('Copy from…'),
+              onPressed: () async {
+                final r = await promptText(context, 'Copy pixels from glyph', hint: 'Character or glyph name');
+                if (r == null) return;
+                final ref = resolveGlyphRef(p, r);
+                final src = ref == null ? null : p.glyph(ref);
+                if (src == null) {
+                  if (context.mounted) toast(context, 'Glyph not found', error: true);
+                  return;
+                }
+                s.beginGlyphEdit(g);
+                final bv = p.resolve(src);
+                g.width = bv.width;
+                g.pixels = Uint8List.fromList(bv.pixels);
+                g.components.clear();
+                s.touch();
+              },
+            ),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
+              icon: const Icon(Icons.delete_outline, size: 18),
+              label: const Text('Delete'),
+              onPressed: () async {
+                if (!await confirm(
+                  context,
+                  'Delete ${g.name}?',
+                  'Kerning, ligatures and components that use it are removed too.',
+                  ok: 'Delete',
+                ))
+                  return;
+                s.beginProjectEdit();
+                final i = p.glyphs.indexOf(g);
+                p.removeGlyph(g.name);
+                s.selected = p.glyphs.isEmpty ? null : p.glyphs[(i).clamp(0, p.glyphs.length - 1)].name;
+                s.touch();
+              },
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _GlyphPickerField extends StatelessWidget {
+  final String hint;
+  final String? value;
+  final ValueChanged<String?> onChanged;
+  const _GlyphPickerField({required this.hint, required this.value, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    return Row(
+      children: [
+        Expanded(
+          child: CommitField(
+            label: 'Reference glyph',
+            hint: hint,
+            dense: true,
+            value: value == null ? '' : (s.project.glyph(value!)?.label ?? value!),
+            onCommit: (v) => onChanged(v.trim().isEmpty ? null : resolveGlyphRef(s.project, v)),
+          ),
+        ),
+        if (value != null) IconButton(icon: const Icon(Icons.clear), onPressed: () => onChanged(null)),
+      ],
+    );
+  }
+}

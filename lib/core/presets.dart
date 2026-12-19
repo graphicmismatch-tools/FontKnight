@@ -393,6 +393,8 @@ void composeGlyph(Project p, Glyph target, Glyph base, List<Glyph> marks, List<i
   if (target.width != base.width) p.setGlyphWidth(target, base.width);
   target.advance = base.advance;
   target.xOffset = base.xOffset;
+  target.entry = base.entry?.copy();
+  target.exit = base.exit?.copy();
   target.components.add(Component(base.name, 0, 0));
   final bb = p.resolve(base);
   final box = bitmapBox(bb.pixels, bb.width, h)!;

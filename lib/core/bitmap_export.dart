@@ -356,6 +356,8 @@ ExportBundle buildSpriteSheet(Project p, SheetOptions o) {
       'h': m.height * s,
       'advance': p.advanceOf(g) * s,
       'xOffset': g.xOffset * s,
+      if (g.entry != null) 'entry': {'x': g.entry!.x * s, 'y': g.entry!.y * s},
+      if (g.exit != null) 'exit': {'x': g.exit!.x * s, 'y': g.exit!.y * s},
     });
   }
   final base = _fileBase(p);
@@ -378,6 +380,8 @@ ExportBundle buildSpriteSheet(Project p, SheetOptions o) {
     'substitutions': [
       for (final sub in p.substitutions) {'from': sub.from, 'to': sub.to, 'feature': sub.feature},
     ],
+    'contextRules': [for (final r in p.contextRules) r.toJson()],
+    'classes': p.kernClasses,
   });
   return ExportBundle({'${base}_sheet.png': encodePng(w, h, rgba), '${base}_sheet.json': utf8.encode(json)});
 }
@@ -405,7 +409,9 @@ ExportBundle buildSpriteSheet(Project p, SheetOptions o) {
     final bv = p.resolve(pg.glyph);
     final dx = (pg.x + bv.xOffset) * scale;
     if (dx < 0) continue;
-    _blit(p, bv, rgba, w, dx, 0, 0, 0, bv.width.clamp(0, (w - dx) ~/ scale), bv.height, scale, ink);
+    final rows = (bv.height - pg.y.abs()).clamp(0, bv.height);
+    if (rows == 0) continue;
+    _blit(p, bv, rgba, w, dx, pg.y > 0 ? pg.y * scale : 0, 0, pg.y < 0 ? -pg.y : 0, bv.width.clamp(0, (w - dx) ~/ scale), rows, scale, ink);
   }
   return (w, h, rgba);
 }
@@ -413,5 +419,6 @@ ExportBundle buildSpriteSheet(Project p, SheetOptions o) {
 class PositionedGlyph {
   final Glyph glyph;
   final int x;
-  PositionedGlyph(this.glyph, this.x);
+  final int y; // vertical shift in pixels (down = positive), from cursive attachment
+  PositionedGlyph(this.glyph, this.x, [this.y = 0]);
 }
