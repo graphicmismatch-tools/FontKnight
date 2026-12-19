@@ -1,0 +1,264 @@
+// OpenType layout (GSUB / GPOS) serialisation.
+import 'dart:typed_data';
+
+import 'binary.dart';
+
+class Lookup {
+  final int type;
+  final int flag;
+  final List<Uint8List> subtables;
+  Lookup(this.type, this.subtables, {this.flag = 0});
+}
+
+class FeatureDef {
+  final String tag;
+  final List<int> lookups;
+  FeatureDef(this.tag, this.lookups);
+}
+
+Uint8List coverageTable(List<int> gids) {
+  final w = ByteWriter();
+  w.u16(1);
+  w.u16(gids.length);
+  for (final g in gids) {
+    w.u16(g);
+  }
+  return w.toBytes();
+}
+
+/// GSUB lookup type 1, format 2.
+Uint8List singleSubst(Map<int, int> map) {
+  final keys = map.keys.toList()..sort();
+  final w = ByteWriter();
+  w.u16(2);
+  final covAt = w.length;
+  w.u16(0);
+  w.u16(keys.length);
+  for (final k in keys) {
+    w.u16(map[k]!);
+  }
+  w.setU16(covAt, w.length);
+  w.bytes(coverageTable(keys));
+  return w.toBytes();
+}
+
+class LigRule {
+  final List<int> components; // full sequence, first included
+  final int glyph;
+  LigRule(this.components, this.glyph);
+}
+
+/// GSUB lookup type 4, format 1.
+Uint8List ligatureSubst(List<LigRule> rules) {
+  final byFirst = <int, List<LigRule>>{};
+  for (final r in rules) {
+    if (r.components.length < 2) continue;
+    byFirst.putIfAbsent(r.components.first, () => []).add(r);
+  }
+  final firsts = byFirst.keys.toList()..sort();
+  final w = ByteWriter();
+  w.u16(1);
+  final covAt = w.length;
+  w.u16(0);
+  w.u16(firsts.length);
+  final setOffsetPos = <int>[];
+  for (var i = 0; i < firsts.length; i++) {
+    setOffsetPos.add(w.length);
+    w.u16(0);
+  }
+  for (var i = 0; i < firsts.length; i++) {
+    final setStart = w.length;
+    w.setU16(setOffsetPos[i], setStart);
+    // longest ligatures first so they win
+    final ligs = byFirst[firsts[i]]!..sort((a, b) => b.components.length.compareTo(a.components.length));
+    w.u16(ligs.length);
+    final ligPos = <int>[];
+    for (var j = 0; j < ligs.length; j++) {
+      ligPos.add(w.length);
+      w.u16(0);
+    }
+    for (var j = 0; j < ligs.length; j++) {
+      w.setU16(ligPos[j], w.length - setStart);
+      w.u16(ligs[j].glyph);
+      w.u16(ligs[j].components.length);
+      for (final c in ligs[j].components.skip(1)) {
+        w.u16(c);
+      }
+    }
+  }
+  w.setU16(covAt, w.length);
+  w.bytes(coverageTable(firsts));
+  return w.toBytes();
+}
+
+/// GPOS lookup type 2, format 1 (glyph pairs, XAdvance on the first glyph).
+/// Split into several subtables if needed to keep 16-bit offsets valid.
+List<Uint8List> pairPos(List<(int, int, int)> pairs) {
+  final byFirst = <int, List<(int, int)>>{};
+  for (final (l, r, v) in pairs) {
+    byFirst.putIfAbsent(l, () => []).add((r, v));
+  }
+  final firsts = byFirst.keys.toList()..sort();
+  final out = <Uint8List>[];
+  var chunk = <int>[];
+  var size = 0;
+  void flush() {
+    if (chunk.isEmpty) return;
+    final w = ByteWriter();
+    w.u16(1);
+    final covAt = w.length;
+    w.u16(0);
+    w.u16(0x0004); // valueFormat1: XAdvance
+    w.u16(0); // valueFormat2
+    w.u16(chunk.length);
+    final pos = <int>[];
+    for (var i = 0; i < chunk.length; i++) {
+      pos.add(w.length);
+      w.u16(0);
+    }
+    for (var i = 0; i < chunk.length; i++) {
+      w.setU16(pos[i], w.length);
+      final recs = byFirst[chunk[i]]!..sort((a, b) => a.$1.compareTo(b.$1));
+      w.u16(recs.length);
+      for (final (r, v) in recs) {
+        w.u16(r);
+        w.i16(v);
+      }
+    }
+    w.setU16(covAt, w.length);
+    w.bytes(coverageTable(chunk));
+    out.add(w.toBytes());
+    chunk = [];
+    size = 0;
+  }
+
+  for (final f in firsts) {
+    final s = 4 + 4 * byFirst[f]!.length;
+    if (size + s > 60000) flush();
+    chunk.add(f);
+    size += s;
+  }
+  flush();
+  return out;
+}
+
+/// Serialise a complete GSUB or GPOS table.
+Uint8List buildLayoutTable({
+  required bool gpos,
+  required List<String> scripts,
+  required List<FeatureDef> features,
+  required List<Lookup> lookups,
+}) {
+  try {
+    return _build(gpos, scripts, features, lookups, false);
+  } on OffsetOverflow {
+    return _build(gpos, scripts, features, lookups, true);
+  }
+}
+
+Uint8List _build(bool gpos, List<String> scripts, List<FeatureDef> featuresIn, List<Lookup> lookups, bool useExt) {
+  // merge features with the same tag, sort by tag
+  final merged = <String, List<int>>{};
+  for (final f in featuresIn) {
+    merged.putIfAbsent(f.tag, () => []).addAll(f.lookups);
+  }
+  final tags = merged.keys.toList()..sort();
+  final scriptTags = scripts.toSet().toList()..sort();
+
+  final w = ByteWriter();
+  w.u16(1);
+  w.u16(0);
+  final slAt = w.length;
+  w.u16(0);
+  final flAt = w.length;
+  w.u16(0);
+  final llAt = w.length;
+  w.u16(0);
+
+  // ScriptList
+  final sl = w.length;
+  w.setU16(slAt, sl);
+  w.u16(scriptTags.length);
+  final scriptPos = <int>[];
+  for (final t in scriptTags) {
+    w.tag(t);
+    scriptPos.add(w.length);
+    w.u16(0);
+  }
+  for (var i = 0; i < scriptTags.length; i++) {
+    final scriptStart = w.length;
+    w.setU16(scriptPos[i], scriptStart - sl);
+    w.u16(4); // defaultLangSys offset
+    w.u16(0); // langSysCount
+    w.u16(0); // lookupOrder
+    w.u16(0xffff); // requiredFeatureIndex
+    w.u16(tags.length);
+    for (var f = 0; f < tags.length; f++) {
+      w.u16(f);
+    }
+  }
+
+  // FeatureList
+  final fl = w.length;
+  w.setU16(flAt, fl);
+  w.u16(tags.length);
+  final featPos = <int>[];
+  for (final t in tags) {
+    w.tag(t);
+    featPos.add(w.length);
+    w.u16(0);
+  }
+  for (var i = 0; i < tags.length; i++) {
+    w.setU16(featPos[i], w.length - fl);
+    final ls = merged[tags[i]]!.toSet().toList()..sort();
+    w.u16(0); // featureParams
+    w.u16(ls.length);
+    for (final l in ls) {
+      w.u16(l);
+    }
+  }
+
+  // LookupList
+  final ll = w.length;
+  w.setU16(llAt, ll);
+  w.u16(lookups.length);
+  final lookupPos = <int>[];
+  for (var i = 0; i < lookups.length; i++) {
+    lookupPos.add(w.length);
+    w.u16(0);
+  }
+  final extType = gpos ? 9 : 7;
+  final deferred = <(int, Uint8List)>[]; // (position of ext offset field, subtable) for extension mode
+  for (var i = 0; i < lookups.length; i++) {
+    final lk = lookups[i];
+    final start = w.length;
+    w.setU16(lookupPos[i], start - ll);
+    w.u16(useExt ? extType : lk.type);
+    w.u16(lk.flag);
+    w.u16(lk.subtables.length);
+    final subPos = <int>[];
+    for (var s = 0; s < lk.subtables.length; s++) {
+      subPos.add(w.length);
+      w.u16(0);
+    }
+    for (var s = 0; s < lk.subtables.length; s++) {
+      w.setU16(subPos[s], w.length - start);
+      if (useExt) {
+        final extStart = w.length;
+        w.u16(1);
+        w.u16(lk.type);
+        deferred.add((extStart, lk.subtables[s]));
+        w.u32(0);
+      } else {
+        w.bytes(lk.subtables[s]);
+        if (w.length % 2 == 1) w.u8(0);
+      }
+    }
+  }
+  for (final (extStart, sub) in deferred) {
+    w.setU32(extStart + 4, w.length - extStart);
+    w.bytes(sub);
+    if (w.length % 2 == 1) w.u8(0);
+  }
+  return w.toBytes();
+}
