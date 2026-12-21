@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/model.dart';
@@ -33,7 +34,7 @@ class GlyphsPage extends StatelessWidget {
             children: [
               SizedBox(width: 250, child: GlyphBrowser()),
               VerticalDivider(width: 1),
-              Expanded(child: EditorArea(propertiesButton: true)),
+              Expanded(child: EditorArea()),
             ],
           );
         }
@@ -41,7 +42,7 @@ class GlyphsPage extends StatelessWidget {
           children: [
             SizedBox(height: 92, child: GlyphBrowser(horizontal: true)),
             Divider(height: 1),
-            Expanded(child: EditorArea(propertiesButton: true)),
+            Expanded(child: EditorArea()),
           ],
         );
       },
@@ -115,17 +116,19 @@ class _GlyphBrowserState extends State<GlyphBrowser> {
             child: Column(
               children: [
                 Expanded(
-                  child: empty
+                  child: empty && g.unicodes.isNotEmpty && isBlankChar(g.unicodes.first)
+                      ? Center(child: Icon(Icons.space_bar, color: scheme.onSurface.withValues(alpha: 0.35)))
+                      : empty
                       ? Center(
                           child: Text(
-                            g.unicodes.isEmpty ? '·' : String.fromCharCode(g.unicodes.first),
+                            g.unicodes.isEmpty ? '·' : glyphSymbol(g.unicodes.first),
                             style: TextStyle(color: scheme.onSurface.withValues(alpha: 0.25), fontSize: 18),
                           ),
                         )
                       : GlyphThumb(project: s.project, glyph: g, revision: s.revision, ink: scheme.onSurface),
                 ),
                 Text(
-                  g.unicodes.isEmpty ? g.name : String.fromCharCode(g.unicodes.first),
+                  g.unicodes.isEmpty ? g.name : glyphCaption(g.unicodes.first),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
@@ -298,8 +301,7 @@ Future<void> addGlyphDialog(BuildContext context, AppState s) async {
 
 // ---------------- editor area ----------------
 class EditorArea extends StatelessWidget {
-  final bool propertiesButton;
-  const EditorArea({super.key, this.propertiesButton = false});
+  const EditorArea({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -308,7 +310,7 @@ class EditorArea extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Column(
       children: [
-        EditorToolbar(propertiesButton: propertiesButton),
+        const EditorToolbar(),
         const Divider(height: 1),
         Expanded(
           child: Container(
@@ -385,8 +387,7 @@ class _ContextStrip extends StatelessWidget {
 }
 
 class EditorToolbar extends StatelessWidget {
-  final bool propertiesButton;
-  const EditorToolbar({super.key, this.propertiesButton = false});
+  const EditorToolbar({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -394,14 +395,27 @@ class EditorToolbar extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final g = s.glyph;
     final h = s.project.metrics.height;
+    final compact = IconButton.styleFrom(
+      minimumSize: const Size(36, 36),
+      padding: const EdgeInsets.all(6),
+      visualDensity: VisualDensity.compact,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
 
+    // tool buttons shrink a little on narrow phones so all 11 fit in one row
+    var toolSize = 40.0;
     Widget toolBtn(Tool t, IconData icon, String tip) => IconButton(
       tooltip: tip,
       isSelected: s.tool == t,
-      style: IconButton.styleFrom(
-        backgroundColor: s.tool == t ? scheme.primaryContainer : null,
-        foregroundColor: s.tool == t ? scheme.onPrimaryContainer : null,
-      ),
+      iconSize: toolSize < 38 ? 21 : 24,
+      style: compact
+          .copyWith(fixedSize: WidgetStatePropertyAll(Size.square(toolSize)), minimumSize: WidgetStatePropertyAll(Size.square(toolSize)))
+          .merge(
+            IconButton.styleFrom(
+              backgroundColor: s.tool == t ? scheme.primaryContainer : null,
+              foregroundColor: s.tool == t ? scheme.onPrimaryContainer : null,
+            ),
+          ),
       icon: Icon(icon),
       onPressed: () {
         s.tool = t;
@@ -424,253 +438,296 @@ class EditorToolbar extends StatelessWidget {
       s.touch();
     }
 
+    List<Widget> buildTools() => [
+      toolBtn(Tool.pencil, Icons.edit, 'Pencil (B) — right-click erases'),
+      toolBtn(Tool.eraser, Icons.auto_fix_normal, 'Eraser (E)'),
+      toolBtn(Tool.line, Icons.show_chart, 'Line (L)'),
+      toolBtn(Tool.rect, Icons.crop_square, 'Rectangle (R)'),
+      toolBtn(Tool.rectFill, Icons.square, 'Filled rectangle'),
+      toolBtn(Tool.ellipse, Icons.circle_outlined, 'Ellipse (O)'),
+      toolBtn(Tool.fill, Icons.format_color_fill, 'Fill (G)'),
+      toolBtn(Tool.picker, Icons.colorize, 'Pick colour (I)'),
+      toolBtn(Tool.move, Icons.open_with, 'Move pixels (M)'),
+      toolBtn(Tool.entryAnchor, Icons.login, 'Cursive entry anchor: where the previous letter connects (tap again to remove)'),
+      toolBtn(Tool.exitAnchor, Icons.logout, 'Cursive exit anchor: where the next letter connects'),
+    ];
+
     final swatches = <Widget>[];
     for (var i = 1; i < s.project.palette.length; i++) {
       final c = paletteColor(s.project, i, scheme.onSurface);
       final sel = s.color == i;
+      final name = i == 1 ? 'Ink (follows text colour)' : 'Colour ${s.project.palette[i]}';
+      final onC = c.computeLuminance() > 0.5 ? Colors.black : Colors.white;
       swatches.add(
-        Tooltip(
-          message: i == 1 ? 'Ink (follows text colour)' : s.project.palette[i]!,
-          child: GestureDetector(
-            onTap: () {
-              s.color = i;
-              if (s.tool == Tool.eraser) s.tool = Tool.pencil;
-              s.touch(markDirty: false);
-            },
-            child: Container(
-              width: 22,
-              height: 22,
-              margin: const EdgeInsets.symmetric(horizontal: 2),
-              decoration: BoxDecoration(
-                color: c,
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: sel ? scheme.primary : scheme.outlineVariant, width: sel ? 3 : 1),
+        Semantics(
+          button: true,
+          selected: sel,
+          label: name,
+          child: Tooltip(
+            message: name,
+            child: GestureDetector(
+              onTap: () {
+                s.color = i;
+                if (s.tool == Tool.eraser) s.tool = Tool.pencil;
+                s.touch(markDirty: false);
+              },
+              child: Container(
+                width: 24,
+                height: 24,
+                margin: const EdgeInsets.symmetric(horizontal: 2),
+                decoration: BoxDecoration(
+                  color: c,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: sel ? scheme.primary : scheme.outlineVariant, width: sel ? 3 : 1),
+                ),
+                // selection is shown by a check mark too, not only by colour
+                child: sel ? Icon(Icons.check, size: 15, color: onC) : (i == 1 ? Icon(Icons.text_fields, size: 14, color: onC) : null),
               ),
-              child: i == 1 ? Icon(Icons.text_fields, size: 14, color: scheme.surface) : null,
             ),
           ),
         ),
       );
     }
 
-    return Material(
-      color: scheme.surfaceContainer,
+    final actions = [
+      IconButton(
+        tooltip: 'Mirror drawing (symmetry)',
+        isSelected: s.mirrorX,
+        icon: const Icon(Icons.flip),
+        style: compact.merge(IconButton.styleFrom(backgroundColor: s.mirrorX ? scheme.tertiaryContainer : null)),
+        onPressed: () {
+          s.mirrorX = !s.mirrorX;
+          s.touch(markDirty: false);
+        },
+      ),
+      PopupMenuButton<String>(
+        tooltip: 'Transform',
+        icon: const Icon(Icons.transform),
+        onSelected: (v) {
+          switch (v) {
+            case 'left':
+              op((px, w, h) => BitmapOps.shift(px, w, h, -1, 0));
+            case 'right':
+              op((px, w, h) => BitmapOps.shift(px, w, h, 1, 0));
+            case 'up':
+              op((px, w, h) => BitmapOps.shift(px, w, h, 0, -1));
+            case 'down':
+              op((px, w, h) => BitmapOps.shift(px, w, h, 0, 1));
+            case 'flipH':
+              op(BitmapOps.flipH);
+            case 'flipV':
+              op(BitmapOps.flipV);
+            case 'bold':
+              op(BitmapOps.bold);
+            case 'slant':
+              op(
+                (px, w, h) =>
+                    BitmapOps.slant(px, w, h, s.project.metrics.baseline, s.project.metrics.slant > 0 ? s.project.metrics.slant : 3),
+              );
+            case 'unslant':
+              op(
+                (px, w, h) => BitmapOps.slant(
+                  px,
+                  w,
+                  h,
+                  s.project.metrics.baseline,
+                  s.project.metrics.slant > 0 ? s.project.metrics.slant : 3,
+                  reverse: true,
+                ),
+              );
+            case 'outline':
+              op((px, w, h) => BitmapOps.outline(px, w, h, s.color));
+            case 'clear':
+              op((px, w, h) => Uint8List(w * h));
+          }
+        },
+        itemBuilder: (_) => const [
+          PopupMenuItem(
+            value: 'left',
+            child: ListTile(leading: Icon(Icons.west), title: Text('Shift left'), dense: true, contentPadding: EdgeInsets.zero),
+          ),
+          PopupMenuItem(
+            value: 'right',
+            child: ListTile(leading: Icon(Icons.east), title: Text('Shift right'), dense: true, contentPadding: EdgeInsets.zero),
+          ),
+          PopupMenuItem(
+            value: 'up',
+            child: ListTile(leading: Icon(Icons.north), title: Text('Shift up'), dense: true, contentPadding: EdgeInsets.zero),
+          ),
+          PopupMenuItem(
+            value: 'down',
+            child: ListTile(leading: Icon(Icons.south), title: Text('Shift down'), dense: true, contentPadding: EdgeInsets.zero),
+          ),
+          PopupMenuDivider(),
+          PopupMenuItem(
+            value: 'flipH',
+            child: ListTile(
+              leading: Icon(Icons.swap_horiz),
+              title: Text('Flip horizontally'),
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+          PopupMenuItem(
+            value: 'flipV',
+            child: ListTile(leading: Icon(Icons.swap_vert), title: Text('Flip vertically'), dense: true, contentPadding: EdgeInsets.zero),
+          ),
+          PopupMenuItem(
+            value: 'bold',
+            child: ListTile(
+              leading: Icon(Icons.format_bold),
+              title: Text('Embolden (+1 px)'),
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+          PopupMenuItem(
+            value: 'slant',
+            child: ListTile(
+              leading: Icon(Icons.format_italic),
+              title: Text('Slant (italicize)'),
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+          PopupMenuItem(
+            value: 'unslant',
+            child: ListTile(leading: Icon(Icons.format_clear), title: Text('Un-slant'), dense: true, contentPadding: EdgeInsets.zero),
+          ),
+          PopupMenuItem(
+            value: 'outline',
+            child: ListTile(
+              leading: Icon(Icons.border_outer),
+              title: Text('Add outline in current colour'),
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+          PopupMenuDivider(),
+          PopupMenuItem(
+            value: 'clear',
+            child: ListTile(leading: Icon(Icons.delete_sweep), title: Text('Clear glyph'), dense: true, contentPadding: EdgeInsets.zero),
+          ),
+        ],
+      ),
+      PopupMenuButton<String>(
+        tooltip: 'View: grid, guides, zoom',
+        icon: const Icon(Icons.visibility_outlined),
+        onSelected: (v) {
+          switch (v) {
+            case 'grid':
+              s.showGrid = !s.showGrid;
+            case 'guides':
+              s.showGuides = !s.showGuides;
+            case 'in':
+              s.autoZoom = false;
+              s.cellSize = (s.cellSize * 1.25).clamp(6, 96);
+            case 'out':
+              s.autoZoom = false;
+              s.cellSize = (s.cellSize / 1.25).clamp(6, 96);
+            case 'fit':
+              s.autoZoom = true;
+          }
+          s.touch(markDirty: false);
+        },
+        itemBuilder: (_) => [
+          CheckedPopupMenuItem(value: 'grid', checked: s.showGrid, child: const Text('Grid')),
+          CheckedPopupMenuItem(value: 'guides', checked: s.showGuides, child: const Text('Guides (baseline, x-height, advance)')),
+          const PopupMenuDivider(),
+          const PopupMenuItem(
+            value: 'in',
+            child: ListTile(leading: Icon(Icons.zoom_in), title: Text('Zoom in'), subtitle: Text('Ctrl + scroll'), dense: true),
+          ),
+          const PopupMenuItem(
+            value: 'out',
+            child: ListTile(leading: Icon(Icons.zoom_out), title: Text('Zoom out'), dense: true),
+          ),
+          CheckedPopupMenuItem(value: 'fit', checked: s.autoZoom, child: const Text('Fit to window')),
+        ],
+      ),
+      IconButton(style: compact, tooltip: 'Previous glyph ( [ )', icon: const Icon(Icons.chevron_left), onPressed: () => stepGlyph(s, -1)),
+      IconButton(style: compact, tooltip: 'Next glyph ( ] )', icon: const Icon(Icons.chevron_right), onPressed: () => stepGlyph(s, 1)),
+    ];
+
+    Widget scroller(List<Widget> children) => ScrollConfiguration(
+      // let mouse users drag the row too if it ever overflows
+      behavior: ScrollConfiguration.of(context).copyWith(dragDevices: PointerDeviceKind.values.toSet()),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
+        child: Row(children: children),
+      ),
+    );
+
+    return Material(
+      color: scheme.surfaceContainer,
+      child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        child: Row(
-          children: [
-            toolBtn(Tool.pencil, Icons.edit, 'Pencil (B) — right-click erases'),
-            toolBtn(Tool.eraser, Icons.auto_fix_normal, 'Eraser (E)'),
-            toolBtn(Tool.line, Icons.show_chart, 'Line (L)'),
-            toolBtn(Tool.rect, Icons.crop_square, 'Rectangle (R)'),
-            toolBtn(Tool.rectFill, Icons.square, 'Filled rectangle'),
-            toolBtn(Tool.ellipse, Icons.circle_outlined, 'Ellipse (O)'),
-            toolBtn(Tool.fill, Icons.format_color_fill, 'Fill (G)'),
-            toolBtn(Tool.picker, Icons.colorize, 'Pick colour (I)'),
-            toolBtn(Tool.move, Icons.open_with, 'Move pixels (M)'),
-            toolBtn(Tool.entryAnchor, Icons.login, 'Cursive entry anchor: where the previous letter connects (tap again to remove)'),
-            toolBtn(Tool.exitAnchor, Icons.logout, 'Cursive exit anchor: where the next letter connects'),
-            const SizedBox(width: 8),
-            ...swatches,
-            const SizedBox(width: 8),
-            IconButton(
-              tooltip: 'Mirror drawing (symmetry)',
-              isSelected: s.mirrorX,
-              icon: const Icon(Icons.flip),
-              style: IconButton.styleFrom(backgroundColor: s.mirrorX ? scheme.tertiaryContainer : null),
-              onPressed: () {
-                s.mirrorX = !s.mirrorX;
-                s.touch(markDirty: false);
-              },
-            ),
-            PopupMenuButton<String>(
-              tooltip: 'Transform',
-              icon: const Icon(Icons.transform),
-              onSelected: (v) {
-                switch (v) {
-                  case 'left':
-                    op((px, w, h) => BitmapOps.shift(px, w, h, -1, 0));
-                  case 'right':
-                    op((px, w, h) => BitmapOps.shift(px, w, h, 1, 0));
-                  case 'up':
-                    op((px, w, h) => BitmapOps.shift(px, w, h, 0, -1));
-                  case 'down':
-                    op((px, w, h) => BitmapOps.shift(px, w, h, 0, 1));
-                  case 'flipH':
-                    op(BitmapOps.flipH);
-                  case 'flipV':
-                    op(BitmapOps.flipV);
-                  case 'bold':
-                    op(BitmapOps.bold);
-                  case 'slant':
-                    op(
-                      (px, w, h) =>
-                          BitmapOps.slant(px, w, h, s.project.metrics.baseline, s.project.metrics.slant > 0 ? s.project.metrics.slant : 3),
-                    );
-                  case 'unslant':
-                    op(
-                      (px, w, h) => BitmapOps.slant(
-                        px,
-                        w,
-                        h,
-                        s.project.metrics.baseline,
-                        s.project.metrics.slant > 0 ? s.project.metrics.slant : 3,
-                        reverse: true,
-                      ),
-                    );
-                  case 'outline':
-                    op((px, w, h) => BitmapOps.outline(px, w, h, s.color));
-                  case 'clear':
-                    op((px, w, h) => Uint8List(w * h));
-                }
-              },
-              itemBuilder: (_) => const [
-                PopupMenuItem(
-                  value: 'left',
-                  child: ListTile(leading: Icon(Icons.west), title: Text('Shift left'), dense: true, contentPadding: EdgeInsets.zero),
-                ),
-                PopupMenuItem(
-                  value: 'right',
-                  child: ListTile(leading: Icon(Icons.east), title: Text('Shift right'), dense: true, contentPadding: EdgeInsets.zero),
-                ),
-                PopupMenuItem(
-                  value: 'up',
-                  child: ListTile(leading: Icon(Icons.north), title: Text('Shift up'), dense: true, contentPadding: EdgeInsets.zero),
-                ),
-                PopupMenuItem(
-                  value: 'down',
-                  child: ListTile(leading: Icon(Icons.south), title: Text('Shift down'), dense: true, contentPadding: EdgeInsets.zero),
-                ),
-                PopupMenuDivider(),
-                PopupMenuItem(
-                  value: 'flipH',
-                  child: ListTile(
-                    leading: Icon(Icons.swap_horiz),
-                    title: Text('Flip horizontally'),
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'flipV',
-                  child: ListTile(
-                    leading: Icon(Icons.swap_vert),
-                    title: Text('Flip vertically'),
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'bold',
-                  child: ListTile(
-                    leading: Icon(Icons.format_bold),
-                    title: Text('Embolden (+1 px)'),
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'slant',
-                  child: ListTile(
-                    leading: Icon(Icons.format_italic),
-                    title: Text('Slant (italicize)'),
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'unslant',
-                  child: ListTile(leading: Icon(Icons.format_clear), title: Text('Un-slant'), dense: true, contentPadding: EdgeInsets.zero),
-                ),
-                PopupMenuItem(
-                  value: 'outline',
-                  child: ListTile(
-                    leading: Icon(Icons.border_outer),
-                    title: Text('Add outline in current colour'),
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-                PopupMenuDivider(),
-                PopupMenuItem(
-                  value: 'clear',
-                  child: ListTile(
-                    leading: Icon(Icons.delete_sweep),
-                    title: Text('Clear glyph'),
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                  ),
+        child: LayoutBuilder(
+          builder: (context, c) {
+            // one row when everything fits, otherwise tools on top and colours + actions below
+            const needed = 11 * 40 + 7 * 28 + 6 * 40 + 24;
+            toolSize = (c.maxWidth / 11).clamp(32.0, 40.0).floorToDouble();
+            final tools = buildTools();
+            if (c.maxWidth >= needed) {
+              return Row(
+                children: [
+                  ...tools,
+                  const SizedBox(width: 8),
+                  Expanded(child: scroller(swatches)),
+                  ...actions,
+                ],
+              );
+            }
+            return Column(
+              children: [
+                Align(alignment: Alignment.centerLeft, child: scroller(tools)),
+                Row(
+                  children: [
+                    Expanded(child: scroller(swatches)),
+                    ...actions,
+                  ],
                 ),
               ],
-            ),
-            IconButton(
-              tooltip: 'Grid',
-              isSelected: s.showGrid,
-              icon: const Icon(Icons.grid_on),
-              onPressed: () {
-                s.showGrid = !s.showGrid;
-                s.touch(markDirty: false);
-              },
-            ),
-            IconButton(
-              tooltip: 'Guides (baseline, x-height, advance)',
-              isSelected: s.showGuides,
-              icon: const Icon(Icons.straighten),
-              onPressed: () {
-                s.showGuides = !s.showGuides;
-                s.touch(markDirty: false);
-              },
-            ),
-            IconButton(
-              tooltip: 'Zoom out',
-              icon: const Icon(Icons.zoom_out),
-              onPressed: () {
-                s.autoZoom = false;
-                s.cellSize = (s.cellSize / 1.25).clamp(6, 96);
-                s.touch(markDirty: false);
-              },
-            ),
-            IconButton(
-              tooltip: 'Zoom in',
-              icon: const Icon(Icons.zoom_in),
-              onPressed: () {
-                s.autoZoom = false;
-                s.cellSize = (s.cellSize * 1.25).clamp(6, 96);
-                s.touch(markDirty: false);
-              },
-            ),
-            IconButton(
-              tooltip: 'Fit to window',
-              isSelected: s.autoZoom,
-              icon: const Icon(Icons.fit_screen),
-              onPressed: () {
-                s.autoZoom = true;
-                s.touch(markDirty: false);
-              },
-            ),
-            IconButton(tooltip: 'Previous glyph ( [ )', icon: const Icon(Icons.chevron_left), onPressed: () => stepGlyph(s, -1)),
-            IconButton(tooltip: 'Next glyph ( ] )', icon: const Icon(Icons.chevron_right), onPressed: () => stepGlyph(s, 1)),
-            if (propertiesButton)
-              IconButton(
-                tooltip: 'Glyph properties',
-                icon: const Icon(Icons.tune),
-                onPressed: () => showModalBottomSheet(
-                  context: context,
-                  isScrollControlled: true,
-                  showDragHandle: true,
-                  builder: (_) => AppScope(
-                    state: s,
-                    child: const SizedBox(height: 520, child: GlyphProperties()),
-                  ),
-                ),
-              ),
-          ],
+            );
+          },
         ),
       ),
     );
   }
 }
+
+/// Glyph properties in a bottom sheet (when the side panel is hidden).
+void showGlyphPropertiesSheet(BuildContext context, AppState s) {
+  showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (ctx) => AppScope(
+      state: s,
+      child: SizedBox(height: MediaQuery.sizeOf(ctx).height * 0.7, child: const GlyphProperties()),
+    ),
+  );
+}
+
+/// Characters that are blank by design (spaces).
+bool isBlankChar(int cp) => cp == 0x20 || cp == 0xA0 || cp == 0x3000 || (cp >= 0x2000 && cp <= 0x200B);
+
+/// Visible stand-in for characters that draw nothing or only combine (space, marks).
+String glyphSymbol(int cp) {
+  if (isBlankChar(cp)) return '␣';
+  if (cp < 0x20 || cp == 0x7F) return '·';
+  if (cp >= 0x300 && cp <= 0x36F) return '◌${String.fromCharCode(cp)}';
+  return String.fromCharCode(cp);
+}
+
+/// Short caption under a glyph tile: a name for invisible characters, else the character.
+String glyphCaption(int cp) => switch (cp) {
+  0x20 => 'space',
+  0xA0 => 'nbsp',
+  0x3000 => 'wide space',
+  0x200B => 'zero width',
+  _ => glyphSymbol(cp),
+};
 
 void stepGlyph(AppState s, int d) {
   final gs = s.project.glyphs;
@@ -697,9 +754,21 @@ class GlyphProperties extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text(g.unicodes.isEmpty ? g.name : '${String.fromCharCode(g.unicodes.first)}  ${g.name}', style: t.titleLarge),
+        Text(
+          g.unicodes.isEmpty
+              ? g.name
+              : isBlankChar(g.unicodes.first) || glyphSymbol(g.unicodes.first) == glyphCaption(g.unicodes.first)
+              ? glyphCaption(g.unicodes.first)
+              : '${glyphSymbol(g.unicodes.first)}  ${glyphCaption(g.unicodes.first)}',
+          style: t.titleLarge,
+        ),
         const SizedBox(height: 4),
-        Text(g.unicodes.isEmpty ? 'Unmapped glyph' : g.unicodes.map(cpLabel).join(', '), style: t.bodySmall),
+        Text(
+          g.unicodes.isEmpty
+              ? 'Unmapped glyph (ligature, alternate or form)'
+              : '${g.unicodes.map(cpLabel).join(', ')} · glyph name ${g.name}',
+          style: t.bodySmall,
+        ),
         const SizedBox(height: 16),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
@@ -758,7 +827,9 @@ class GlyphProperties extends StatelessWidget {
           value: g.xOffset,
           min: -64,
           max: 64,
-          tooltip: 'Shift the drawing relative to the pen position (left side bearing; negative for combining marks or a "j" tail).',
+          tooltip:
+              'Blank space before the drawing (left side bearing). With automatic width the glyph starts at its first inked column, '
+              'so use this to keep a gap on the left. Negative for combining marks or a "j" tail.',
           onChanged: (v) {
             s.beginGlyphEdit(g);
             g.xOffset = v;

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/widgets.dart';
 import '../core/model.dart';
 import '../core/sfnt.dart';
 import '../core/starter.dart';
+import 'file_io.dart';
 
 enum Tool { pencil, eraser, line, rect, rectFill, ellipse, fill, picker, move, entryAnchor, exitAnchor }
 
@@ -82,9 +84,52 @@ class AppState extends ChangeNotifier {
 
   void touch({bool markDirty = true}) {
     revision++;
-    if (markDirty) dirty = true;
+    if (markDirty) {
+      dirty = true;
+      _scheduleRecovery();
+    }
     _scheduleFontBuild();
     notifyListeners();
+  }
+
+  /// Call after the project was written to disk.
+  void markSaved() {
+    dirty = false;
+    _recoveryTimer?.cancel();
+    if (recoveryEnabled) FileIO.clearRecovery().catchError((_) {});
+    touch(markDirty: false);
+  }
+
+  // ---- recovery copy of unsaved work (survives crashes, closing, Android killing the app) ----
+  bool recoveryEnabled = true;
+  Timer? _recoveryTimer;
+
+  void _scheduleRecovery() {
+    if (!recoveryEnabled) return;
+    _recoveryTimer?.cancel();
+    _recoveryTimer = Timer(const Duration(seconds: 2), writeRecoveryNow);
+  }
+
+  Future<void> writeRecoveryNow() async {
+    _recoveryTimer?.cancel();
+    if (!recoveryEnabled || !dirty) return;
+    try {
+      await FileIO.writeRecovery(
+        jsonEncode({'filePath': filePath, 'savedAt': DateTime.now().toIso8601String(), 'project': project.toJsonString()}),
+      );
+    } catch (_) {}
+  }
+
+  /// Unsaved work left by an earlier session: (project, original path, when).
+  static Future<(Project, String?, DateTime?)?> readRecovery() async {
+    try {
+      final text = await FileIO.readRecovery();
+      if (text == null) return null;
+      final j = jsonDecode(text) as Map<String, dynamic>;
+      return (Project.fromJsonString(j['project'] as String), j['filePath'] as String?, DateTime.tryParse(j['savedAt'] ?? ''));
+    } catch (_) {
+      return null;
+    }
   }
 
   // ---- undo ----
@@ -140,15 +185,20 @@ class AppState extends ChangeNotifier {
   }
 
   // ---- project lifecycle ----
-  void replaceProject(Project p, {String? path}) {
+  void replaceProject(Project p, {String? path, bool dirty = false}) {
     project = p;
     filePath = path;
     _undo.clear();
     _redo.clear();
     selected = p.glyphForChar(0x41)?.name ?? (p.glyphs.isNotEmpty ? p.glyphs.first.name : null);
     onionGlyph = null;
-    dirty = false;
-    touch(markDirty: false);
+    if (dirty) {
+      this.dirty = true;
+      touch(markDirty: false);
+      _scheduleRecovery();
+    } else {
+      markSaved();
+    }
   }
 
   // ---- live font for the system-text preview ----
@@ -184,6 +234,7 @@ class AppState extends ChangeNotifier {
   @override
   void dispose() {
     _buildTimer?.cancel();
+    _recoveryTimer?.cancel();
     super.dispose();
   }
 }

@@ -11,8 +11,8 @@ import 'widgets.dart';
 
 /// The pixel editor. The drawing field is larger than the glyph: it fills the view and
 /// always keeps free columns on both sides and free rows above and below. Ink drawn
-/// outside the glyph's box widens the glyph (or, above/below, raises the line height),
-/// and with automatic width the glyph is trimmed to its ink after every stroke.
+/// outside the glyph's box widens the glyph (above/below, it asks before making the whole
+/// font taller), and with automatic width the glyph is trimmed to its ink after every stroke.
 class EditorCanvas extends StatefulWidget {
   /// Space available for the canvas; the field grows to fill it.
   final Size? viewport;
@@ -25,7 +25,7 @@ class EditorCanvas extends StatefulWidget {
   State<EditorCanvas> createState() => _EditorCanvasState();
 }
 
-class _EditorCanvasState extends State<EditorCanvas> {
+class _EditorCanvasState extends State<EditorCanvas> with SingleTickerProviderStateMixin {
   int? _activePointer;
   int _drawValue = 1;
   (int, int)? _start, _last;
@@ -40,6 +40,16 @@ class _EditorCanvasState extends State<EditorCanvas> {
   // Stroke in progress: drawn into a field-sized buffer, committed on release.
   Uint8List? _work;
   Uint8List? _moveOrigin;
+
+  // brief highlight of the glyph box when automatic width resizes it
+  late final AnimationController _flash = AnimationController(vsync: this, duration: const Duration(milliseconds: 700));
+  bool _asking = false;
+
+  @override
+  void dispose() {
+    _flash.dispose();
+    super.dispose();
+  }
 
   static const _workTools = {Tool.pencil, Tool.eraser, Tool.line, Tool.rect, Tool.rectFill, Tool.ellipse, Tool.move};
 
@@ -100,7 +110,7 @@ class _EditorCanvasState extends State<EditorCanvas> {
 
   /// Write the stroke back: grow the line height if ink went above/below, then let the
   /// project pick the glyph's new frame (trim to ink, or grow to include it).
-  void _commit(AppState s, Glyph g) {
+  Future<void> _commit(AppState s, Glyph g) async {
     final w = _work;
     if (w == null) return;
     final p = s.project;
@@ -113,6 +123,19 @@ class _EditorCanvasState extends State<EditorCanvas> {
       bottom = math.max(0, box.y1 - (_padY + h - 1));
       top = math.min(top, 200 - m.baseline);
       bottom = math.min(bottom, 200 - m.descent);
+    }
+    if (top > 0 || bottom > 0) {
+      // This changes every glyph, so never do it on a stray click.
+      _asking = true;
+      final grow = await _askGrow(top, bottom);
+      _asking = false;
+      if (!mounted) return;
+      if (grow == null) {
+        _work = null; // cancel the stroke
+        setState(() {});
+        return;
+      }
+      if (!grow) top = bottom = 0; // keep inside: rows outside are dropped
     }
     final grew = top > 0 || bottom > 0;
     if (grew) {
@@ -128,13 +151,37 @@ class _EditorCanvasState extends State<EditorCanvas> {
       if (wy < 0 || wy >= _fieldH) continue;
       buf.setRange(r * _fieldW, (r + 1) * _fieldW, w, wy * _fieldW);
     }
+    final oldWidth = g.width;
     p.commitFrame(g, buf, _fieldW, -_padX);
     _work = null;
+    if (g.width != oldWidth && p.usesAutoWidth(g)) _flash.forward(from: 0);
     s.touch();
     if (grew && mounted) toast(context, 'Line height is now ${p.metrics.height} px (undo to revert)');
   }
 
+  /// true = make the font taller, false = keep the drawing inside, null = cancel the stroke.
+  Future<bool?> _askGrow(int top, int bottom) {
+    final where = [
+      if (top > 0) '$top row${top == 1 ? '' : 's'} above',
+      if (bottom > 0) '$bottom row${bottom == 1 ? '' : 's'} below',
+    ].join(' and ');
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.height),
+        title: const Text('Make the font taller?'),
+        content: Text('You drew outside the line height. Adding $where changes every glyph in the font.'),
+        actions: [
+          TextButton.icon(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.undo), label: const Text('Cancel stroke')),
+          TextButton.icon(onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.crop), label: const Text('Keep inside')),
+          FilledButton.icon(onPressed: () => Navigator.pop(ctx, true), icon: const Icon(Icons.height), label: const Text('Make taller')),
+        ],
+      ),
+    );
+  }
+
   void _down(PointerDownEvent e, AppState s, Glyph g) {
+    if (_asking) return;
     _touches.add(e.pointer);
     if (_touches.length > 1) {
       // second finger: drop the stroke (lets the scroll view pan / zoom buttons be used)
@@ -247,7 +294,7 @@ class _EditorCanvasState extends State<EditorCanvas> {
     final s = AppScope.of(context);
     final g = s.glyph;
     if (g == null) return const Center(child: Text('No glyph selected. Add one from the glyph list.'));
-    if (_work != null && g.width != _glyphW) _cancelStroke(); // glyph changed under us
+    if (_work != null && !_asking && g.width != _glyphW) _cancelStroke(); // glyph changed under us
     _layout(s, g);
     final size = Size(_fieldW * s.cellSize, _fieldH * s.cellSize);
     final scheme = Theme.of(context).colorScheme;
@@ -265,25 +312,35 @@ class _EditorCanvasState extends State<EditorCanvas> {
       onPointerCancel: (e) => _up(e, s, g),
       child: MouseRegion(
         cursor: SystemMouseCursors.precise,
-        child: CustomPaint(
-          size: size,
-          painter: _EditorPainter(
-            p: s.project,
-            g: g,
-            cell: s.cellSize,
-            padX: _padX,
-            padY: _padY,
-            fieldW: _fieldW,
-            fieldH: _fieldH,
-            work: _work,
-            grid: s.showGrid,
-            guides: s.showGuides,
-            onion: s.onionGlyph == null ? null : s.project.glyph(s.onionGlyph!),
-            preview: _preview,
-            previewColor: _drawValue == 0 ? null : paletteColor(s.project, _drawValue, scheme.onSurface),
-            mirror: s.mirrorX,
-            autoWidth: s.project.usesAutoWidth(g),
-            scheme: scheme,
+        child: Semantics(
+          label:
+              'Pixel editor for ${g.unicodes.isEmpty ? g.name : '"${g.label}"'}, ${g.width} by ${s.project.metrics.height} pixels, '
+              '${g.pixels.where((v) => v != 0).length} pixels set. Tool: ${s.tool.name}.',
+          image: true,
+          child: AnimatedBuilder(
+            animation: _flash,
+            builder: (context, _) => CustomPaint(
+              size: size,
+              painter: _EditorPainter(
+                flash: _flash.isAnimating ? 1 - _flash.value : 0,
+                p: s.project,
+                g: g,
+                cell: s.cellSize,
+                padX: _padX,
+                padY: _padY,
+                fieldW: _fieldW,
+                fieldH: _fieldH,
+                work: _work,
+                grid: s.showGrid,
+                guides: s.showGuides,
+                onion: s.onionGlyph == null ? null : s.project.glyph(s.onionGlyph!),
+                preview: _preview,
+                previewColor: _drawValue == 0 ? null : paletteColor(s.project, _drawValue, scheme.onSurface),
+                mirror: s.mirrorX,
+                autoWidth: s.project.usesAutoWidth(g),
+                scheme: scheme,
+              ),
+            ),
           ),
         ),
       ),
@@ -302,7 +359,9 @@ class _EditorPainter extends CustomPainter {
   final List<List<int>> preview;
   final Color? previewColor;
   final ColorScheme scheme;
+  final double flash;
   _EditorPainter({
+    this.flash = 0,
     required this.p,
     required this.g,
     required this.cell,
@@ -431,13 +490,24 @@ class _EditorPainter extends CustomPainter {
       )..layout();
       tp.paint(canvas, Offset(advX + 3, size.height - tp.height - 2));
     }
+    // glyph box: primary colour when the width is automatic, flashing when it just resized
     canvas.drawRect(
       gridRect,
       Paint()
         ..style = PaintingStyle.stroke
-        ..color = scheme.outline
-        ..strokeWidth = 1.5,
+        ..color = autoWidth ? Color.lerp(scheme.primary.withValues(alpha: 0.6), scheme.primary, flash)! : scheme.outline
+        ..strokeWidth = 1.5 + 3 * flash,
     );
+    if (autoWidth) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: '↔ auto width',
+          style: TextStyle(color: scheme.primary, fontSize: 10),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(ox, oy - tp.height - 2));
+    }
     // cursive anchors
     void anchor(Anchor? a, Color c, String label) {
       if (a == null) return;

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show File;
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
@@ -23,18 +24,24 @@ String fileBase(Project p) {
 Future<void> saveProject(BuildContext context, AppState s, {bool saveAs = false}) async {
   final bytes = Uint8List.fromList(utf8.encode(s.project.toJsonString()));
   try {
+    // Android: the system picker can't overwrite a file it handed out, so "Save" keeps the
+    // project in the app's own storage and "Save as" exports a copy anywhere.
+    if (!saveAs && s.filePath == null && FileIO.projectsLiveInApp) {
+      final dir = await FileIO.projectsDir();
+      s.filePath = '${dir.path}/${fileBase(s.project)}.fontknight';
+    }
     if (!saveAs && s.filePath != null) {
       await FileIO.writePath(s.filePath!, bytes);
-      s.dirty = false;
-      s.touch(markDirty: false);
-      if (context.mounted) toast(context, 'Saved ${s.filePath}');
+      s.markSaved();
+      if (context.mounted) {
+        toast(context, FileIO.projectsLiveInApp ? 'Saved on this device (use Save as to export a copy)' : 'Saved ${s.filePath}');
+      }
       return;
     }
     final where = await FileIO.save('${fileBase(s.project)}.fontknight', bytes, mime: 'application/json');
     if (where == null) return;
-    if (where.contains('/') || where.contains('\\')) s.filePath = where;
-    s.dirty = false;
-    s.touch(markDirty: false);
+    if (!FileIO.projectsLiveInApp && (where.contains('/') || where.contains('\\'))) s.filePath = where;
+    s.markSaved();
     if (context.mounted) toast(context, 'Saved $where');
   } catch (e) {
     if (context.mounted) toast(context, 'Could not save: $e', error: true);
@@ -43,14 +50,28 @@ Future<void> saveProject(BuildContext context, AppState s, {bool saveAs = false}
 
 Future<void> openProject(BuildContext context, AppState s) async {
   if (s.dirty && !await confirm(context, 'Discard unsaved changes?', 'The current project has unsaved changes.', ok: 'Open anyway')) return;
-  final f = await FileIO.open(extensions: ['fontknight', 'json', 'bdf']);
+  final f = await FileIO.openWithPath(extensions: ['fontknight', 'json', 'bdf']);
   if (f == null || !context.mounted) return;
   try {
-    final (name, bytes) = f;
+    final (name, bytes, path) = f;
     final text = utf8.decode(bytes, allowMalformed: true);
-    final p = name.toLowerCase().endsWith('.bdf') ? importBdf(text) : Project.fromJsonString(text);
-    s.replaceProject(p);
+    final isBdf = name.toLowerCase().endsWith('.bdf');
+    final p = isBdf ? importBdf(text) : Project.fromJsonString(text);
+    // remember where it came from so Ctrl+S overwrites it (never overwrite a .bdf with JSON)
+    s.replaceProject(p, path: isBdf ? null : path);
     if (context.mounted) toast(context, 'Opened $name (${p.glyphs.length} glyphs)');
+  } catch (e) {
+    if (context.mounted) toast(context, 'Could not open: $e', error: true);
+  }
+}
+
+/// Open a project saved inside the app (Android).
+Future<void> openAppProject(BuildContext context, AppState s, File f) async {
+  if (s.dirty && !await confirm(context, 'Discard unsaved changes?', 'The current project has unsaved changes.', ok: 'Open anyway')) return;
+  try {
+    final p = Project.fromJsonString(await f.readAsString());
+    s.replaceProject(p, path: f.path);
+    if (context.mounted) toast(context, 'Opened ${p.meta.family}');
   } catch (e) {
     if (context.mounted) toast(context, 'Could not open: $e', error: true);
   }
@@ -214,16 +235,23 @@ class _FilesPageState extends State<FilesPage> {
           _run(() async => _saveOne('$base.woff', buildWoff(buildFont(p)), 'font/woff'));
         }),
         const Divider(),
+        Text('Bitmap exports', style: Theme.of(context).textTheme.titleSmall),
+        Text(
+          'Scale and ink colour apply to the BMFont and sprite sheet exports below; the format menu picks the BMFont flavour. BDF is always 1:1.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 4),
         Wrap(
           spacing: 16,
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             SizedBox(
-              width: 220,
+              width: 250,
               child: IntStepper(
                 icon: Icons.zoom_in,
-                label: 'Bitmap scale',
+                label: 'Scale (× pixels)',
+                tooltip: 'Each font pixel becomes this many image pixels.',
                 value: _scale,
                 min: 1,
                 max: 16,
@@ -241,6 +269,7 @@ class _FilesPageState extends State<FilesPage> {
             ),
             FilterChip(
               avatar: const Icon(Icons.palette_outlined, size: 18),
+              showCheckmark: false,
               label: const Text('White ink (tintable)'),
               selected: _whiteInk,
               onSelected: (v) => setState(() => _whiteInk = v),
@@ -301,7 +330,11 @@ class _FilesPageState extends State<FilesPage> {
 
     final project = SectionCard(
       title: 'Project',
-      subtitle: s.filePath == null ? 'Unsaved project' : s.filePath!,
+      subtitle: s.filePath == null
+          ? 'Not saved yet'
+          : FileIO.projectsLiveInApp
+          ? 'Saved on this device${s.dirty ? ' (unsaved changes)' : ''}'
+          : '${s.filePath!}${s.dirty ? '  (unsaved changes)' : ''}',
       children: [
         Wrap(
           spacing: 8,
@@ -321,10 +354,11 @@ class _FilesPageState extends State<FilesPage> {
             OutlinedButton.icon(
               onPressed: () => saveProject(context, s, saveAs: true),
               icon: const Icon(Icons.save_as),
-              label: const Text('Save as'),
+              label: Text(FileIO.projectsLiveInApp ? 'Export copy' : 'Save as'),
             ),
           ],
         ),
+        if (FileIO.projectsLiveInApp) const _AppProjects(),
         const SizedBox(height: 8),
         Text(
           'Projects are plain JSON (.fontknight): easy to diff and keep in version control next to your game.',
@@ -701,4 +735,68 @@ class _SheetPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_SheetPainter old) => true;
+}
+
+/// Projects kept inside the app (Android), newest first.
+class _AppProjects extends StatefulWidget {
+  const _AppProjects();
+  @override
+  State<_AppProjects> createState() => _AppProjectsState();
+}
+
+class _AppProjectsState extends State<_AppProjects> {
+  @override
+  Widget build(BuildContext context) {
+    final s = AppScope.of(context);
+    return FutureBuilder<List<File>>(
+      // re-list after every save
+      key: ValueKey(s.filePath),
+      future: FileIO.listAppProjects(),
+      builder: (context, snap) {
+        final files = snap.data ?? const <File>[];
+        if (files.isEmpty) return const SizedBox();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(height: 12),
+            Text('On this device', style: Theme.of(context).textTheme.titleSmall),
+            for (final f in files)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(f.path == s.filePath ? Icons.edit_note : Icons.description_outlined),
+                title: Text(f.uri.pathSegments.last.replaceAll('.fontknight', '')),
+                subtitle: Text(f.path == s.filePath ? 'Open now' : 'Changed ${_ago(f.lastModifiedSync())}'),
+                onTap: f.path == s.filePath ? null : () => openAppProject(context, s, f),
+                trailing: IconButton(
+                  tooltip: 'Delete from this device',
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () async {
+                    if (!await confirm(
+                      context,
+                      'Delete ${f.uri.pathSegments.last}?',
+                      'This removes the project from this device.',
+                      ok: 'Delete',
+                    )) {
+                      return;
+                    }
+                    await f.delete();
+                    if (f.path == s.filePath) s.filePath = null;
+                    setState(() {});
+                  },
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  static String _ago(DateTime t) {
+    final d = DateTime.now().difference(t);
+    if (d.inMinutes < 1) return 'just now';
+    if (d.inHours < 1) return '${d.inMinutes} min ago';
+    if (d.inDays < 1) return '${d.inHours} h ago';
+    return '${d.inDays} d ago';
+  }
 }

@@ -6,6 +6,7 @@ import '../core/importers.dart' show suggestKerning;
 import '../core/model.dart';
 import '../core/presets.dart';
 import 'app_state.dart';
+import 'glyph_ref_field.dart';
 import 'pixel_paint.dart';
 import 'widgets.dart';
 
@@ -119,21 +120,21 @@ class _KerningTabState extends State<KerningTab> {
               runSpacing: 12,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                SizedBox(
-                  width: 120,
-                  child: TextField(
-                    controller: _l,
-                    decoration: const InputDecoration(labelText: 'Left', hintText: 'A or @round', border: OutlineInputBorder()),
-                    onChanged: (_) => setState(() {}),
-                  ),
+                GlyphRefField(
+                  controller: _l,
+                  label: 'Left',
+                  hint: 'A or @round',
+                  kind: RefKind.glyphOrClass,
+                  width: 150,
+                  onChanged: () => setState(() {}),
                 ),
-                SizedBox(
-                  width: 120,
-                  child: TextField(
-                    controller: _r,
-                    decoration: const InputDecoration(labelText: 'Right', hintText: 'V', border: OutlineInputBorder()),
-                    onChanged: (_) => setState(() {}),
-                  ),
+                GlyphRefField(
+                  controller: _r,
+                  label: 'Right',
+                  hint: 'V',
+                  kind: RefKind.glyphOrClass,
+                  width: 150,
+                  onChanged: () => setState(() {}),
                 ),
                 SizedBox(
                   width: 200,
@@ -290,7 +291,9 @@ class KernClassesCard extends StatelessWidget {
     final p = s.project;
     return SectionCard(
       title: 'Glyph classes',
-      subtitle: 'Named groups of glyphs, e.g. @round = O C G Q. Use them as "@round" in kerning pairs and contextual rules.',
+      subtitle:
+          'Named groups of glyphs, e.g. @round = O C G Q. Use them as "@round" in kerning pairs and contextual rules. '
+          'The same list appears on the Kerning and Contextual tabs.',
       children: [
         for (final e in p.kernClasses.entries)
           ListTile(
@@ -443,25 +446,9 @@ class _LigaturesTabState extends State<LigaturesTab> {
               runSpacing: 12,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                SizedBox(
-                  width: 180,
-                  child: TextField(
-                    controller: _seq,
-                    decoration: const InputDecoration(
-                      labelText: 'Sequence',
-                      hintText: 'fi  or  ->  or  :key:',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                ),
+                GlyphRefField(controller: _seq, label: 'Sequence', hint: 'fi  or  ->  or  :key:', kind: RefKind.sequence, width: 180),
                 const Icon(Icons.arrow_forward),
-                SizedBox(
-                  width: 180,
-                  child: TextField(
-                    controller: _target,
-                    decoration: const InputDecoration(labelText: 'Glyph (optional)', hintText: 'new glyph', border: OutlineInputBorder()),
-                  ),
-                ),
+                GlyphRefField(controller: _target, label: 'Glyph (optional)', hint: 'new glyph', kind: RefKind.glyph, width: 180),
                 DropdownButton<String>(
                   value: _feature,
                   items: [for (final e in ligatureFeatures.entries) DropdownMenuItem(value: e.key, child: Text('${e.key} — ${e.value}'))],
@@ -558,25 +545,9 @@ class _AlternatesTabState extends State<AlternatesTab> {
               runSpacing: 12,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                SizedBox(
-                  width: 140,
-                  child: TextField(
-                    controller: _from,
-                    decoration: const InputDecoration(labelText: 'Glyph', hintText: 'a', border: OutlineInputBorder()),
-                  ),
-                ),
+                GlyphRefField(controller: _from, label: 'Glyph', hint: 'a', kind: RefKind.glyph, width: 150),
                 const Icon(Icons.arrow_forward),
-                SizedBox(
-                  width: 160,
-                  child: TextField(
-                    controller: _to,
-                    decoration: const InputDecoration(
-                      labelText: 'Alternate (optional)',
-                      hintText: 'new copy',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                ),
+                GlyphRefField(controller: _to, label: 'Alternate (optional)', hint: 'new copy', kind: RefKind.glyph, width: 160),
                 DropdownButton<String>(
                   value: _feature,
                   items: [
@@ -712,35 +683,11 @@ class _ContextualTabState extends State<ContextualTab> {
               runSpacing: 12,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                SizedBox(
-                  width: 150,
-                  child: TextField(
-                    controller: _before,
-                    decoration: const InputDecoration(labelText: 'After (optional)', hintText: '@highExit', border: OutlineInputBorder()),
-                  ),
-                ),
-                SizedBox(
-                  width: 130,
-                  child: TextField(
-                    controller: _target,
-                    decoration: const InputDecoration(labelText: 'Glyph(s)', hintText: '@join or n', border: OutlineInputBorder()),
-                  ),
-                ),
-                SizedBox(
-                  width: 150,
-                  child: TextField(
-                    controller: _after,
-                    decoration: const InputDecoration(labelText: 'Before (optional)', hintText: 'o', border: OutlineInputBorder()),
-                  ),
-                ),
+                GlyphRefField(controller: _before, label: 'After (optional)', hint: '@highExit', kind: RefKind.list, width: 150),
+                GlyphRefField(controller: _target, label: 'Glyph(s)', hint: '@join or n', kind: RefKind.list, width: 150),
+                GlyphRefField(controller: _after, label: 'Before (optional)', hint: 'o', kind: RefKind.list, width: 150),
                 const Icon(Icons.arrow_forward),
-                SizedBox(
-                  width: 130,
-                  child: TextField(
-                    controller: _rep,
-                    decoration: const InputDecoration(labelText: 'Becomes', hintText: '.high or glyph', border: OutlineInputBorder()),
-                  ),
-                ),
+                GlyphRefField(controller: _rep, label: 'Becomes', hint: '.high or glyph', kind: RefKind.replacement, width: 150),
                 DropdownButton<String>(
                   value: _feature,
                   items: [for (final e in contextFeatures.entries) DropdownMenuItem(value: e.key, child: Text('${e.key} — ${e.value}'))],

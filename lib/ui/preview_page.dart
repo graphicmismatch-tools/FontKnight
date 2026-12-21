@@ -113,6 +113,7 @@ class _PreviewPageState extends State<PreviewPage> {
             ),
             FilterChip(
               avatar: const Icon(Icons.compare_arrows, size: 18),
+              showCheckmark: false,
               label: const Text('Kerning'),
               selected: _kerning,
               onSelected: (v) => setState(() => _kerning = v),
@@ -120,12 +121,14 @@ class _PreviewPageState extends State<PreviewPage> {
             for (final f in optional)
               FilterChip(
                 avatar: const Icon(Icons.auto_awesome, size: 18),
+                showCheckmark: false,
                 label: Text(f),
                 selected: _features.contains(f),
                 onSelected: (v) => setState(() => v ? _features.add(f) : _features.remove(f)),
               ),
             FilterChip(
               avatar: const Icon(Icons.dark_mode_outlined, size: 18),
+              showCheckmark: false,
               label: const Text('Dark background'),
               selected: _dark,
               onSelected: (v) => setState(() => _dark = v),
