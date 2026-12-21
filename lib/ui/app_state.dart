@@ -15,6 +15,7 @@ class _GlyphSnap {
   final int width;
   final int? advance;
   final int xOffset;
+  final bool autoWidth;
   final List<Component> comps;
   final Anchor? entry, exit;
   _GlyphSnap(Glyph g)
@@ -23,6 +24,7 @@ class _GlyphSnap {
       width = g.width,
       advance = g.advance,
       xOffset = g.xOffset,
+      autoWidth = g.autoWidth,
       comps = g.components.map((c) => Component(c.glyph, c.dx, c.dy)).toList(),
       entry = g.entry?.copy(),
       exit = g.exit?.copy();
@@ -31,6 +33,7 @@ class _GlyphSnap {
     g.width = width;
     g.advance = advance;
     g.xOffset = xOffset;
+    g.autoWidth = autoWidth;
     g.components = comps.map((c) => Component(c.glyph, c.dx, c.dy)).toList();
     g.entry = entry?.copy();
     g.exit = exit?.copy();

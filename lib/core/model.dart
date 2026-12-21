@@ -110,7 +110,6 @@ class Metrics {
     unitsPerPixel = j['unitsPerPixel'] ?? 0;
     monospace = j['monospace'] ?? false;
     slant = j['slant'] ?? 0;
-    slant = j['slant'] ?? 0;
   }
 }
 
@@ -140,6 +139,10 @@ class Glyph {
   Uint8List pixels;
   int? advance; // null = width + spacing
   int xOffset = 0;
+
+  /// Width follows the drawing: after each edit the grid is trimmed to the ink, so the
+  /// advance is always ink width + letter spacing. Only applies while [advance] is automatic.
+  bool autoWidth = true;
   List<Component> components = [];
 
   /// Cursive attachment (pixel cell coordinates in this glyph's grid). The next glyph's
@@ -422,6 +425,78 @@ class Project {
     g.pixels = out;
   }
 
+  /// True when [g]'s width is set automatically from its ink.
+  bool usesAutoWidth(Glyph g) => g.autoWidth && g.advance == null && !metrics.monospace;
+
+  /// Ink extent of [g]'s components alone (own pixels ignored), in glyph columns.
+  Box? _componentInk(Glyph g) {
+    if (g.components.isEmpty) return null;
+    final tmp = Glyph(name: g.name, width: g.width, height: metrics.height)..components = g.components;
+    final bv = resolve(tmp);
+    return bitmapBox(bv.pixels, bv.width, bv.height);
+  }
+
+  /// Store [buf] ([w] columns x metrics.height rows, column 0 = glyph column [left]) as
+  /// [g]'s own pixels and choose the glyph's frame: with automatic width the grid is
+  /// trimmed to the ink; otherwise it grows to include any ink drawn outside it.
+  /// Components and cursive anchors move with the ink.
+  /// [trim] and [keepPosition] override what automatic width would choose.
+  void commitFrame(Glyph g, Uint8List buf, int w, int left, {bool? trim, bool? keepPosition}) {
+    final h = metrics.height;
+    int? lo, hi;
+    final own = bitmapBox(buf, w, h);
+    if (own != null) {
+      lo = own.x0 + left;
+      hi = own.x1 + left;
+    }
+    final cb = _componentInk(g);
+    if (cb != null) {
+      lo = lo == null || cb.x0 < lo ? cb.x0 : lo;
+      hi = hi == null || cb.x1 > hi ? cb.x1 : hi;
+    }
+    final auto = trim ?? usesAutoWidth(g);
+    int x0, x1;
+    if (lo == null || hi == null) {
+      x0 = 0;
+      x1 = g.width - 1;
+    } else if (auto) {
+      x0 = lo;
+      x1 = hi;
+    } else {
+      x0 = lo < 0 ? lo : 0;
+      x1 = hi > g.width - 1 ? hi : g.width - 1;
+    }
+    if (x1 - x0 + 1 > 256) x1 = x0 + 255;
+    final nw = x1 - x0 + 1;
+    final out = Uint8List(nw * h);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < nw; x++) {
+        final bx = x + x0 - left;
+        if (bx >= 0 && bx < w) out[y * nw + x] = buf[y * w + bx];
+      }
+    }
+    g.pixels = out;
+    g.width = nw;
+    if (x0 != 0) {
+      for (final c in g.components) {
+        c.dx -= x0;
+      }
+      for (final a in [g.entry, g.exit]) {
+        if (a != null) a.x -= x0;
+      }
+      // keep the drawing where it was relative to the pen unless the width is automatic
+      if (keepPosition ?? !auto) g.xOffset += x0;
+    }
+  }
+
+  /// Trim [g] to its ink if its width is automatic.
+  void autoFit(Glyph g) {
+    if (usesAutoWidth(g)) commitFrame(g, g.pixels, g.width, 0);
+  }
+
+  /// Trim [g] to its ink, keeping the drawing where it is relative to the pen.
+  void trimToInk(Glyph g) => commitFrame(g, g.pixels, g.width, 0, trim: true, keepPosition: true);
+
   /// Change ascent/descent of every glyph keeping the baseline fixed.
   void setVertical(int ascent, int descent) {
     ascent = ascent.clamp(1, 200);
@@ -437,6 +512,9 @@ class Project {
         out.setRange(ny * g.width, (ny + 1) * g.width, g.pixels, y * g.width);
       }
       g.pixels = out;
+      for (final a in [g.entry, g.exit]) {
+        if (a != null) a.y += dy;
+      }
     }
     metrics.height = newH;
     metrics.baseline = ascent;
@@ -526,6 +604,7 @@ class Project {
           'width': g.width,
           if (g.advance != null) 'advance': g.advance,
           if (g.xOffset != 0) 'xOffset': g.xOffset,
+          if (!g.autoWidth) 'autoWidth': false,
           if (g.components.isNotEmpty) 'components': g.components.map((c) => c.toJson()).toList(),
           if (g.entry != null) 'entry': g.entry!.toJson(),
           if (g.exit != null) 'exit': g.exit!.toJson(),
@@ -569,6 +648,7 @@ class Project {
       final g = Glyph(name: gd['name'], unicodes: unis, width: gd['width'], height: h);
       g.advance = gd['advance'];
       g.xOffset = gd['xOffset'] ?? 0;
+      g.autoWidth = gd['autoWidth'] ?? true;
       g.entry = Anchor.fromJson(gd['entry']);
       g.exit = Anchor.fromJson(gd['exit']);
       for (final c in (gd['components'] ?? []) as List) {

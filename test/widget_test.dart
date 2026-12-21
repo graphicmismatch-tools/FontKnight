@@ -16,16 +16,42 @@ void main() {
     expect(find.text('Glyphs'), findsWidgets);
 
     final g = state.glyph!;
+    final h = state.project.metrics.height;
     final before = g.pixels.where((v) => v != 0).length;
+    final widthBefore = g.width;
     final canvas = find.byType(EditorCanvas);
     final topLeft = tester.getTopLeft(canvas);
-    // cell (2, 1) of the glyph grid: the canvas has a 2-cell margin left and 1 cell on top
+    final size = tester.getSize(canvas);
     final cell = state.cellSize;
-    await tester.tapAt(topLeft + Offset((2 + 2.5) * cell, (1 + 1.5) * cell), kind: PointerDeviceKind.mouse);
+    // the glyph box is centred in a larger drawing field
+    final padX = ((size.width / cell).round() - g.width) ~/ 2;
+    final padY = ((size.height / cell).round() - h) ~/ 2;
+    Offset at(int x, int y) => topLeft + Offset((padX + x + 0.5) * cell, (padY + y + 0.5) * cell);
+
+    // an empty cell inside the glyph box
+    var ex = -1, ey = -1;
+    for (var y = 0; y < h && ex < 0; y++) {
+      for (var x = 1; x < g.width - 1; x++) {
+        if (g.get(x, y, h) == 0) {
+          ex = x;
+          ey = y;
+          break;
+        }
+      }
+    }
+    await tester.tapAt(at(ex, ey), kind: PointerDeviceKind.mouse);
     await tester.pump();
     expect(g.pixels.where((v) => v != 0).length, before + 1);
+    expect(g.width, widthBefore);
     state.undo();
     expect(state.glyph!.pixels.where((v) => v != 0).length, before);
+
+    // drawing two columns left of the box widens the glyph (automatic width)
+    await tester.tapAt(at(-2, state.project.metrics.baseline - 1), kind: PointerDeviceKind.mouse);
+    await tester.pump();
+    expect(g.width, widthBefore + 2);
+    state.undo();
+    expect(g.width, widthBefore);
 
     // every page builds
     for (final label in ['Font', 'Typography', 'Preview', 'Files', 'Glyphs']) {

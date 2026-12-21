@@ -111,14 +111,25 @@ class _PreviewPageState extends State<PreviewPage> {
                 ],
               ),
             ),
-            FilterChip(label: const Text('Kerning'), selected: _kerning, onSelected: (v) => setState(() => _kerning = v)),
+            FilterChip(
+              avatar: const Icon(Icons.compare_arrows, size: 18),
+              label: const Text('Kerning'),
+              selected: _kerning,
+              onSelected: (v) => setState(() => _kerning = v),
+            ),
             for (final f in optional)
               FilterChip(
+                avatar: const Icon(Icons.auto_awesome, size: 18),
                 label: Text(f),
                 selected: _features.contains(f),
                 onSelected: (v) => setState(() => v ? _features.add(f) : _features.remove(f)),
               ),
-            FilterChip(label: const Text('Dark background'), selected: _dark, onSelected: (v) => setState(() => _dark = v)),
+            FilterChip(
+              avatar: const Icon(Icons.dark_mode_outlined, size: 18),
+              label: const Text('Dark background'),
+              selected: _dark,
+              onSelected: (v) => setState(() => _dark = v),
+            ),
           ],
         ),
         const SizedBox(height: 16),

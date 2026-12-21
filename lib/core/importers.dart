@@ -70,6 +70,7 @@ Project importBdf(String text, {String? family}) {
     final width = [c.dwidth, c.xo + c.w, 1].reduce((a, b) => a > b ? a : b);
     final g = p.newGlyph(name: null, unicodes: [c.encoding], width: width);
     g.advance = c.dwidth;
+    g.autoWidth = false; // keep the font's own bearings
     final top = ascent - (c.yo + c.h); // row of first bitmap line
     for (var r = 0; r < c.rows.length && r < c.h; r++) {
       final hex = c.rows[r];
@@ -222,6 +223,7 @@ int importSpriteSheet(Project p, RgbaImage img, SheetImportOptions o) {
     if (g != null && !o.replaceExisting) continue;
     g ??= p.addGlyph(p.newGlyph(unicodes: [cp], width: w));
     g.components.clear();
+    g.autoWidth = o.trim;
     g.width = w;
     g.pixels = Uint8List(w * h);
     for (var y = 0; y < h; y++) {

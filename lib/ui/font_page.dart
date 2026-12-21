@@ -92,6 +92,7 @@ class _MetricsCard extends StatelessWidget {
       children: [
         IntStepper(
           label: 'Ascent (rows above baseline)',
+          icon: Icons.vertical_align_top,
           value: m.baseline,
           min: 1,
           max: 128,
@@ -99,25 +100,57 @@ class _MetricsCard extends StatelessWidget {
         ),
         IntStepper(
           label: 'Descent (rows below baseline)',
+          icon: Icons.vertical_align_bottom,
           value: m.descent,
           min: 0,
           max: 64,
           onChanged: (v) => edit(() => s.project.setVertical(m.baseline, v)),
         ),
-        IntStepper(label: 'Cap height', value: m.capHeight, min: 1, max: m.baseline, onChanged: (v) => edit(() => m.capHeight = v)),
-        IntStepper(label: 'x-height', value: m.xHeight, min: 1, max: m.baseline, onChanged: (v) => edit(() => m.xHeight = v)),
-        IntStepper(label: 'Line gap', value: m.lineGap, min: 0, max: 64, onChanged: (v) => edit(() => m.lineGap = v)),
+        IntStepper(
+          icon: Icons.title,
+          label: 'Cap height',
+          value: m.capHeight,
+          min: 1,
+          max: m.baseline,
+          onChanged: (v) => edit(() => m.capHeight = v),
+        ),
+        IntStepper(
+          icon: Icons.text_fields,
+          label: 'x-height',
+          value: m.xHeight,
+          min: 1,
+          max: m.baseline,
+          onChanged: (v) => edit(() => m.xHeight = v),
+        ),
+        IntStepper(
+          icon: Icons.format_line_spacing,
+          label: 'Line gap',
+          value: m.lineGap,
+          min: 0,
+          max: 64,
+          onChanged: (v) => edit(() => m.lineGap = v),
+        ),
         IntStepper(
           label: 'Letter spacing',
+          icon: Icons.space_bar,
           value: m.spacing,
           min: -8,
           max: 32,
           tooltip: 'Added to each glyph\'s width to get its advance (unless the glyph has its own advance).',
           onChanged: (v) => edit(() => m.spacing = v),
         ),
-        IntStepper(label: 'Default glyph width', value: m.defaultWidth, min: 1, max: 128, onChanged: (v) => edit(() => m.defaultWidth = v)),
+        IntStepper(
+          icon: Icons.width_normal,
+          label: 'Default glyph width',
+          value: m.defaultWidth,
+          min: 1,
+          max: 128,
+          tooltip: 'Starting width of new glyphs, and the cell width when monospaced. Drawn glyphs set their own width automatically.',
+          onChanged: (v) => edit(() => m.defaultWidth = v),
+        ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
+          secondary: const Icon(Icons.format_italic),
           title: const Text('Italic / cursive style'),
           subtitle: const Text('Marks the font as italic (style flags, italic angle, slanted caret)'),
           value: s.project.meta.italic,
@@ -129,6 +162,7 @@ class _MetricsCard extends StatelessWidget {
         ),
         IntStepper(
           label: 'Slant (rows per pixel, 0 = upright)',
+          icon: Icons.text_rotation_angleup,
           value: m.slant,
           min: 0,
           max: 12,
@@ -137,6 +171,7 @@ class _MetricsCard extends StatelessWidget {
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
+          secondary: const Icon(Icons.view_week),
           title: const Text('Monospace'),
           subtitle: const Text('Every glyph advances by default width + spacing'),
           value: m.monospace,
@@ -144,6 +179,7 @@ class _MetricsCard extends StatelessWidget {
         ),
         IntStepper(
           label: 'Units per pixel (0 = auto)',
+          icon: Icons.high_quality,
           value: m.unitsPerPixel,
           min: 0,
           max: 512,
@@ -339,7 +375,11 @@ class _CharsetsCardState extends State<_CharsetsCard> {
                     subtitle: Text('${cps.length} characters · $have in font · $drawn drawn · script ${b.script}${b.rtl ? ' · RTL' : ''}'),
                     trailing: have == cps.length
                         ? Icon(Icons.check, color: scheme.primary)
-                        : TextButton(onPressed: () => _apply(s, [b.id]), child: const Text('Add')),
+                        : TextButton.icon(
+                            onPressed: () => _apply(s, [b.id]),
+                            icon: const Icon(Icons.add, size: 18),
+                            label: const Text('Add'),
+                          ),
                   );
                 },
               ),
@@ -348,6 +388,7 @@ class _CharsetsCardState extends State<_CharsetsCard> {
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
           dense: true,
+          secondary: const Icon(Icons.layers),
           value: _compose,
           onChanged: (v) => setState(() => _compose = v!),
           title: const Text('Auto-build accented letters (é = e + ´) from base letters and combining marks'),
@@ -355,6 +396,7 @@ class _CharsetsCardState extends State<_CharsetsCard> {
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
           dense: true,
+          secondary: const Icon(Icons.translate),
           value: _arabic,
           onChanged: (v) => setState(() => _arabic = v!),
           title: const Text('Create Arabic initial / medial / final forms (OpenType init/medi/fina)'),
@@ -362,6 +404,7 @@ class _CharsetsCardState extends State<_CharsetsCard> {
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
           dense: true,
+          secondary: const Icon(Icons.sports_esports),
           value: _icons,
           onChanged: (v) => setState(() => _icons = v!),
           title: const Text('Game icons: type :heart:, :coin:, :btn_a: … to get the icon (ligatures)'),

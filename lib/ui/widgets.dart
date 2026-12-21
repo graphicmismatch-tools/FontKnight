@@ -8,6 +8,7 @@ class IntStepper extends StatelessWidget {
   final int min, max;
   final ValueChanged<int> onChanged;
   final String? tooltip;
+  final IconData? icon;
   const IntStepper({
     super.key,
     required this.label,
@@ -16,6 +17,7 @@ class IntStepper extends StatelessWidget {
     this.min = -999,
     this.max = 999,
     this.tooltip,
+    this.icon,
   });
 
   @override
@@ -23,6 +25,7 @@ class IntStepper extends StatelessWidget {
     final row = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (icon != null) ...[Icon(icon, size: 20, color: Theme.of(context).colorScheme.onSurfaceVariant), const SizedBox(width: 12)],
         Expanded(child: Text(label, overflow: TextOverflow.ellipsis)),
         IconButton(
           visualDensity: VisualDensity.compact,
@@ -168,8 +171,8 @@ Future<String?> promptText(BuildContext context, String title, {String initial =
         onSubmitted: (v) => Navigator.pop(ctx, v),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: Text(ok)),
+        TextButton.icon(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close), label: const Text('Cancel')),
+        FilledButton.icon(onPressed: () => Navigator.pop(ctx, c.text), icon: const Icon(Icons.check), label: Text(ok)),
       ],
     ),
   );
@@ -182,8 +185,8 @@ Future<bool> confirm(BuildContext context, String title, String message, {String
       title: Text(title),
       content: Text(message),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ok)),
+        TextButton.icon(onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close), label: const Text('Cancel')),
+        FilledButton.icon(onPressed: () => Navigator.pop(ctx, true), icon: const Icon(Icons.check), label: Text(ok)),
       ],
     ),
   );

@@ -137,7 +137,14 @@ class _KerningTabState extends State<KerningTab> {
                 ),
                 SizedBox(
                   width: 200,
-                  child: IntStepper(label: 'Value', value: _value, min: -64, max: 64, onChanged: (v) => setState(() => _value = v)),
+                  child: IntStepper(
+                    icon: Icons.compare_arrows,
+                    label: 'Value',
+                    value: _value,
+                    min: -64,
+                    max: 64,
+                    onChanged: (v) => setState(() => _value = v),
+                  ),
                 ),
                 FilledButton.icon(onPressed: () => _add(s), icon: const Icon(Icons.add), label: const Text('Add / update')),
               ],

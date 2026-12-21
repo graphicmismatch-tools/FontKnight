@@ -252,8 +252,8 @@ Future<void> addGlyphDialog(BuildContext context, AppState s) async {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Add')),
+        TextButton.icon(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close), label: const Text('Cancel')),
+        FilledButton.icon(onPressed: () => Navigator.pop(ctx, c.text), icon: const Icon(Icons.add), label: const Text('Add')),
       ],
     ),
   );
@@ -315,18 +315,20 @@ class EditorArea extends StatelessWidget {
             color: scheme.surfaceContainerLowest,
             child: LayoutBuilder(
               builder: (context, c) {
+                final view = Size(c.maxWidth - 24, c.maxHeight - 24);
                 if (s.autoZoom && g != null) {
                   final adv = s.project.advanceOf(g);
-                  final cols = [g.width, adv - g.xOffset].reduce((a, b) => a > b ? a : b) + 4;
-                  s.cellSize = ((c.maxHeight - 24) / (s.project.metrics.height + 2))
-                      .clamp(6.0, (c.maxWidth - 24) / cols)
-                      .clamp(6.0, 64.0)
-                      .floorToDouble();
+                  final cols = [g.width, adv - g.xOffset, adv].reduce((a, b) => a > b ? a : b) + 2 * EditorCanvas.minPadX;
+                  final rows = s.project.metrics.height + 2 * EditorCanvas.minPadY;
+                  s.cellSize = (view.height / rows).clamp(6.0, view.width / cols).clamp(6.0, 64.0).floorToDouble();
                 }
                 return Center(
                   child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
-                    child: SingleChildScrollView(padding: const EdgeInsets.all(12), child: const EditorCanvas()),
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(12),
+                      child: EditorCanvas(viewport: view),
+                    ),
                   ),
                 );
               },
@@ -407,10 +409,18 @@ class EditorToolbar extends StatelessWidget {
       },
     );
 
+    // Run a bitmap operation with free columns around the glyph, then re-frame it, so
+    // shifting, emboldening or slanting never clips at the glyph's edges.
     void op(Uint8List Function(Uint8List px, int w, int h) f) {
       if (g == null) return;
       s.beginGlyphEdit(g);
-      g.pixels = f(g.pixels, g.width, h);
+      final pad = h + 2;
+      final w = g.width + 2 * pad;
+      final buf = Uint8List(w * h);
+      for (var y = 0; y < h; y++) {
+        buf.setRange(y * w + pad, y * w + pad + g.width, g.pixels, y * g.width);
+      }
+      s.project.commitFrame(g, f(buf, w, h), w, -pad);
       s.touch();
     }
 
@@ -516,19 +526,82 @@ class EditorToolbar extends StatelessWidget {
                 }
               },
               itemBuilder: (_) => const [
-                PopupMenuItem(value: 'left', child: Text('Shift left  ←')),
-                PopupMenuItem(value: 'right', child: Text('Shift right  →')),
-                PopupMenuItem(value: 'up', child: Text('Shift up  ↑')),
-                PopupMenuItem(value: 'down', child: Text('Shift down  ↓')),
+                PopupMenuItem(
+                  value: 'left',
+                  child: ListTile(leading: Icon(Icons.west), title: Text('Shift left'), dense: true, contentPadding: EdgeInsets.zero),
+                ),
+                PopupMenuItem(
+                  value: 'right',
+                  child: ListTile(leading: Icon(Icons.east), title: Text('Shift right'), dense: true, contentPadding: EdgeInsets.zero),
+                ),
+                PopupMenuItem(
+                  value: 'up',
+                  child: ListTile(leading: Icon(Icons.north), title: Text('Shift up'), dense: true, contentPadding: EdgeInsets.zero),
+                ),
+                PopupMenuItem(
+                  value: 'down',
+                  child: ListTile(leading: Icon(Icons.south), title: Text('Shift down'), dense: true, contentPadding: EdgeInsets.zero),
+                ),
                 PopupMenuDivider(),
-                PopupMenuItem(value: 'flipH', child: Text('Flip horizontally')),
-                PopupMenuItem(value: 'flipV', child: Text('Flip vertically')),
-                PopupMenuItem(value: 'bold', child: Text('Embolden (+1 px)')),
-                PopupMenuItem(value: 'slant', child: Text('Slant (italicize)')),
-                PopupMenuItem(value: 'unslant', child: Text('Un-slant')),
-                PopupMenuItem(value: 'outline', child: Text('Add outline in current colour')),
+                PopupMenuItem(
+                  value: 'flipH',
+                  child: ListTile(
+                    leading: Icon(Icons.swap_horiz),
+                    title: Text('Flip horizontally'),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'flipV',
+                  child: ListTile(
+                    leading: Icon(Icons.swap_vert),
+                    title: Text('Flip vertically'),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'bold',
+                  child: ListTile(
+                    leading: Icon(Icons.format_bold),
+                    title: Text('Embolden (+1 px)'),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'slant',
+                  child: ListTile(
+                    leading: Icon(Icons.format_italic),
+                    title: Text('Slant (italicize)'),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'unslant',
+                  child: ListTile(leading: Icon(Icons.format_clear), title: Text('Un-slant'), dense: true, contentPadding: EdgeInsets.zero),
+                ),
+                PopupMenuItem(
+                  value: 'outline',
+                  child: ListTile(
+                    leading: Icon(Icons.border_outer),
+                    title: Text('Add outline in current colour'),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
                 PopupMenuDivider(),
-                PopupMenuItem(value: 'clear', child: Text('Clear glyph')),
+                PopupMenuItem(
+                  value: 'clear',
+                  child: ListTile(
+                    leading: Icon(Icons.delete_sweep),
+                    title: Text('Clear glyph'),
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
               ],
             ),
             IconButton(
@@ -628,19 +701,47 @@ class GlyphProperties extends StatelessWidget {
         const SizedBox(height: 4),
         Text(g.unicodes.isEmpty ? 'Unmapped glyph' : g.unicodes.map(cpLabel).join(', '), style: t.bodySmall),
         const SizedBox(height: 16),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          secondary: const Icon(Icons.width_normal),
+          title: const Text('Automatic width'),
+          subtitle: Text(
+            p.metrics.monospace
+                ? 'Off while the font is monospaced'
+                : g.advance != null
+                ? 'Off while the advance is set by hand'
+                : 'Width follows the drawing: ${g.width} px + ${p.metrics.spacing} px spacing',
+          ),
+          value: p.usesAutoWidth(g),
+          onChanged: p.metrics.monospace
+              ? null
+              : (v) {
+                  s.beginGlyphEdit(g);
+                  g.autoWidth = v;
+                  if (v) {
+                    g.advance = null;
+                    p.autoFit(g);
+                  }
+                  s.touch();
+                },
+        ),
         IntStepper(
           label: 'Width (pixels)',
+          icon: Icons.swap_horiz,
           value: g.width,
           min: 1,
           max: 256,
+          tooltip: 'Changing this by hand turns automatic width off.',
           onChanged: (v) {
             s.beginGlyphEdit(g);
+            g.autoWidth = false;
             p.setGlyphWidth(g, v);
             s.touch();
           },
         ),
         IntStepper(
           label: 'Advance ${g.advance == null ? '(auto)' : ''}',
+          icon: Icons.keyboard_tab,
           value: p.advanceOf(g),
           min: 0,
           max: 512,
@@ -653,10 +754,11 @@ class GlyphProperties extends StatelessWidget {
         ),
         IntStepper(
           label: 'X offset',
+          icon: Icons.align_horizontal_left,
           value: g.xOffset,
           min: -64,
           max: 64,
-          tooltip: 'Shift the drawing relative to the pen position (e.g. negative for combining marks or a "j" tail).',
+          tooltip: 'Shift the drawing relative to the pen position (left side bearing; negative for combining marks or a "j" tail).',
           onChanged: (v) {
             s.beginGlyphEdit(g);
             g.xOffset = v;
@@ -666,20 +768,18 @@ class GlyphProperties extends StatelessWidget {
         Wrap(
           spacing: 8,
           children: [
-            TextButton.icon(
-              icon: const Icon(Icons.fit_screen, size: 18),
-              label: const Text('Fit width'),
-              onPressed: () {
-                final bv = p.resolve(g);
-                final b = bitmapBox(bv.pixels, bv.width, bv.height);
-                if (b == null) return;
-                s.beginGlyphEdit(g);
-                p.flatten(g);
-                g.pixels = BitmapOps.shift(g.pixels, g.width, p.metrics.height, -b.x0, 0);
-                p.setGlyphWidth(g, b.x1 - b.x0 + 1);
-                s.touch();
-              },
-            ),
+            if (!p.usesAutoWidth(g))
+              TextButton.icon(
+                icon: const Icon(Icons.fit_screen, size: 18),
+                label: const Text('Trim to ink'),
+                onPressed: () {
+                  final bv = p.resolve(g);
+                  if (bitmapBox(bv.pixels, bv.width, bv.height) == null) return;
+                  s.beginGlyphEdit(g);
+                  p.trimToInk(g);
+                  s.touch();
+                },
+              ),
             if (g.advance != null)
               TextButton.icon(
                 icon: const Icon(Icons.restart_alt, size: 18),
@@ -687,6 +787,7 @@ class GlyphProperties extends StatelessWidget {
                 onPressed: () {
                   s.beginGlyphEdit(g);
                   g.advance = null;
+                  p.autoFit(g);
                   s.touch();
                 },
               ),
@@ -913,6 +1014,7 @@ class GlyphProperties extends StatelessWidget {
                 d.pixels = Uint8List.fromList(g.pixels);
                 d.advance = g.advance;
                 d.xOffset = g.xOffset;
+                d.autoWidth = g.autoWidth;
                 d.components = g.components.map((c) => Component(c.glyph, c.dx, c.dy)).toList();
                 d.entry = g.entry?.copy();
                 d.exit = g.exit?.copy();

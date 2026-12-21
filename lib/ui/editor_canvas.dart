@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -5,9 +7,20 @@ import 'package:material_ui/material_ui.dart';
 import '../core/model.dart';
 import 'app_state.dart';
 import 'pixel_paint.dart';
+import 'widgets.dart';
 
+/// The pixel editor. The drawing field is larger than the glyph: it fills the view and
+/// always keeps free columns on both sides and free rows above and below. Ink drawn
+/// outside the glyph's box widens the glyph (or, above/below, raises the line height),
+/// and with automatic width the glyph is trimmed to its ink after every stroke.
 class EditorCanvas extends StatefulWidget {
-  const EditorCanvas({super.key});
+  /// Space available for the canvas; the field grows to fill it.
+  final Size? viewport;
+  const EditorCanvas({super.key, this.viewport});
+
+  /// Free cells always shown around the glyph.
+  static const int minPadX = 3, minPadY = 2;
+
   @override
   State<EditorCanvas> createState() => _EditorCanvasState();
 }
@@ -17,33 +30,115 @@ class _EditorCanvasState extends State<EditorCanvas> {
   int _drawValue = 1;
   (int, int)? _start, _last;
   List<List<int>> _preview = [];
-  Uint8List? _moveOrigin;
   final Set<int> _touches = {};
 
-  static const int _marginCells = 2;
+  // Layout of the field: glyph column 0 is field column _padX, glyph row 0 is field row _padY.
+  int _padX = EditorCanvas.minPadX, _padY = EditorCanvas.minPadY;
+  int _fieldW = 1, _fieldH = 1;
+  int _glyphW = 1;
 
-  (int, int) _cellAt(Offset local, AppState s, Glyph g) {
+  // Stroke in progress: drawn into a field-sized buffer, committed on release.
+  Uint8List? _work;
+  Uint8List? _moveOrigin;
+
+  static const _workTools = {Tool.pencil, Tool.eraser, Tool.line, Tool.rect, Tool.rectFill, Tool.ellipse, Tool.move};
+
+  (int, int) _cellAt(Offset local, AppState s) => ((local.dx / s.cellSize).floor(), (local.dy / s.cellSize).floor());
+
+  void _layout(AppState s, Glyph g) {
+    if (_work != null) return; // frozen while drawing
+    final p = s.project;
     final cell = s.cellSize;
-    final x = (local.dx / cell).floor() - _marginCells;
-    final y = (local.dy / cell).floor() - 1;
-    return (x, y);
+    final h = p.metrics.height;
+    final vp = widget.viewport;
+    final viewCols = vp == null ? 0 : (vp.width / cell).floor();
+    final viewRows = vp == null ? 0 : (vp.height / cell).floor();
+    final adv = p.advanceOf(g);
+    // keep the pen origin and advance line inside the field
+    final needLeft = math.max(0, g.xOffset > 0 ? 0 : -g.xOffset) + 1;
+    final needRight = math.max(0, adv - g.xOffset - g.width) + 1;
+    final padX = [EditorCanvas.minPadX, needLeft, needRight, ((viewCols - g.width) / 2).floor()].reduce(math.max);
+    _padX = math.min(padX, 128);
+    _padY = math.min(math.max(EditorCanvas.minPadY, ((viewRows - h) / 2).floor()), 64);
+    _glyphW = g.width;
+    _fieldW = g.width + 2 * _padX;
+    _fieldH = h + 2 * _padY;
   }
 
-  void _setPixels(AppState s, Glyph g, Iterable<List<int>> pts, int v) {
+  void _beginWork(AppState s, Glyph g) {
     final h = s.project.metrics.height;
-    for (final p in pts) {
-      g.set(p[0], p[1], h, v);
-      if (s.mirrorX) g.set(g.width - 1 - p[0], p[1], h, v);
+    final w = Uint8List(_fieldW * _fieldH);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < g.width; x++) {
+        w[(y + _padY) * _fieldW + x + _padX] = g.pixels[y * g.width + x];
+      }
     }
+    _work = w;
+  }
+
+  void _plot(AppState s, Iterable<List<int>> pts, int v) {
+    final w = _work;
+    if (w == null) return;
+    void put(int x, int y) {
+      if (x < 0 || y < 0 || x >= _fieldW || y >= _fieldH) return;
+      w[y * _fieldW + x] = v;
+    }
+
+    for (final p in pts) {
+      put(p[0], p[1]);
+      if (s.mirrorX) put(2 * _padX + _glyphW - 1 - p[0], p[1]);
+    }
+  }
+
+  void _cancelStroke() {
+    _activePointer = null;
+    _preview = [];
+    _work = null;
+    _moveOrigin = null;
+    _start = null;
+  }
+
+  /// Write the stroke back: grow the line height if ink went above/below, then let the
+  /// project pick the glyph's new frame (trim to ink, or grow to include it).
+  void _commit(AppState s, Glyph g) {
+    final w = _work;
+    if (w == null) return;
+    final p = s.project;
+    final m = p.metrics;
+    final h = m.height;
+    var top = 0, bottom = 0;
+    final box = bitmapBox(w, _fieldW, _fieldH);
+    if (box != null) {
+      top = math.max(0, _padY - box.y0);
+      bottom = math.max(0, box.y1 - (_padY + h - 1));
+      top = math.min(top, 200 - m.baseline);
+      bottom = math.min(bottom, 200 - m.descent);
+    }
+    final grew = top > 0 || bottom > 0;
+    if (grew) {
+      s.beginProjectEdit();
+      p.setVertical(m.baseline + top, m.descent + bottom);
+    } else {
+      s.beginGlyphEdit(g);
+    }
+    final nh = p.metrics.height;
+    final buf = Uint8List(_fieldW * nh);
+    for (var r = 0; r < nh; r++) {
+      final wy = r - top + _padY;
+      if (wy < 0 || wy >= _fieldH) continue;
+      buf.setRange(r * _fieldW, (r + 1) * _fieldW, w, wy * _fieldW);
+    }
+    p.commitFrame(g, buf, _fieldW, -_padX);
+    _work = null;
+    s.touch();
+    if (grew && mounted) toast(context, 'Line height is now ${p.metrics.height} px (undo to revert)');
   }
 
   void _down(PointerDownEvent e, AppState s, Glyph g) {
     _touches.add(e.pointer);
     if (_touches.length > 1) {
-      // second finger: cancel the stroke (lets the scroll view pan / zoom buttons be used)
-      if (_activePointer != null) s.undo();
-      _activePointer = null;
-      _preview = [];
+      // second finger: drop the stroke (lets the scroll view pan / zoom buttons be used)
+      _cancelStroke();
       setState(() {});
       return;
     }
@@ -53,29 +148,31 @@ class _EditorCanvasState extends State<EditorCanvas> {
         s.tool == Tool.eraser ||
         (e.kind == PointerDeviceKind.invertedStylus);
     _drawValue = erase ? 0 : s.color;
-    final c = _cellAt(e.localPosition, s, g);
+    final c = _cellAt(e.localPosition, s);
     _start = c;
     _last = c;
+    final gx = c.$1 - _padX, gy = c.$2 - _padY;
     final h = s.project.metrics.height;
+    if (_workTools.contains(s.tool)) _beginWork(s, g);
     switch (s.tool) {
       case Tool.picker:
-        final bv = s.project.resolve(g);
-        final v = bv.get(c.$1, c.$2);
+        final v = s.project.resolve(g).get(gx, gy);
         if (v != 0) s.color = v;
         s.tool = Tool.pencil;
         s.touch(markDirty: false);
         _activePointer = null;
         return;
       case Tool.fill:
-        if (c.$1 < 0 || c.$2 < 0 || c.$1 >= g.width || c.$2 >= h) return;
+        if (gx < 0 || gy < 0 || gx >= g.width || gy >= h) return;
         s.beginGlyphEdit(g);
-        g.pixels = BitmapOps.flood(g.pixels, g.width, h, c.$1, c.$2, _drawValue);
+        g.pixels = BitmapOps.flood(g.pixels, g.width, h, gx, gy, _drawValue);
+        s.project.autoFit(g);
         s.touch();
         _activePointer = null;
         return;
       case Tool.move:
-        s.beginGlyphEdit(g);
-        _moveOrigin = Uint8List.fromList(g.pixels);
+        _moveOrigin = Uint8List.fromList(_work!);
+        setState(() {});
         return;
       case Tool.entryAnchor:
       case Tool.exitAnchor:
@@ -83,8 +180,8 @@ class _EditorCanvasState extends State<EditorCanvas> {
         s.beginGlyphEdit(g);
         final isEntry = s.tool == Tool.entryAnchor;
         final cur = isEntry ? g.entry : g.exit;
-        final remove = _drawValue == 0 || (cur != null && cur.x == c.$1 && cur.y == c.$2);
-        final a = remove ? null : Anchor(c.$1, c.$2);
+        final remove = _drawValue == 0 || (cur != null && cur.x == gx && cur.y == gy);
+        final a = remove ? null : Anchor(gx, gy);
         if (isEntry) {
           g.entry = a;
         } else {
@@ -95,11 +192,10 @@ class _EditorCanvasState extends State<EditorCanvas> {
         return;
       case Tool.pencil:
       case Tool.eraser:
-        s.beginGlyphEdit(g);
-        _setPixels(s, g, [
+        _plot(s, [
           [c.$1, c.$2],
         ], _drawValue);
-        s.touch();
+        setState(() {});
         return;
       default:
         _preview = [
@@ -111,17 +207,16 @@ class _EditorCanvasState extends State<EditorCanvas> {
 
   void _move(PointerMoveEvent e, AppState s, Glyph g) {
     if (e.pointer != _activePointer || _start == null) return;
-    final c = _cellAt(e.localPosition, s, g);
+    final c = _cellAt(e.localPosition, s);
     if (c == _last) return;
-    final h = s.project.metrics.height;
     switch (s.tool) {
       case Tool.pencil:
       case Tool.eraser:
-        _setPixels(s, g, BitmapOps.line(_last!.$1, _last!.$2, c.$1, c.$2), _drawValue);
-        s.touch();
+        _plot(s, BitmapOps.line(_last!.$1, _last!.$2, c.$1, c.$2), _drawValue);
       case Tool.move:
-        g.pixels = BitmapOps.shift(_moveOrigin!, g.width, h, c.$1 - _start!.$1, c.$2 - _start!.$2);
-        s.touch();
+        if (_moveOrigin != null) {
+          _work = BitmapOps.shift(_moveOrigin!, _fieldW, _fieldH, c.$1 - _start!.$1, c.$2 - _start!.$2);
+        }
       case Tool.line:
         _preview = BitmapOps.line(_start!.$1, _start!.$2, c.$1, c.$2);
       case Tool.rect:
@@ -139,14 +234,11 @@ class _EditorCanvasState extends State<EditorCanvas> {
     _touches.remove(e.pointer);
     if (e.pointer != _activePointer) return;
     _activePointer = null;
-    if (_preview.isNotEmpty && {Tool.line, Tool.rect, Tool.rectFill, Tool.ellipse}.contains(s.tool)) {
-      s.beginGlyphEdit(g);
-      _setPixels(s, g, _preview, _drawValue);
-      s.touch();
-    }
+    if (_preview.isNotEmpty) _plot(s, _preview, _drawValue);
     _preview = [];
     _start = null;
     _moveOrigin = null;
+    if (_work != null) _commit(s, g);
     setState(() {});
   }
 
@@ -155,10 +247,9 @@ class _EditorCanvasState extends State<EditorCanvas> {
     final s = AppScope.of(context);
     final g = s.glyph;
     if (g == null) return const Center(child: Text('No glyph selected. Add one from the glyph list.'));
-    final m = s.project.metrics;
-    final adv = s.project.advanceOf(g);
-    final cols = [g.width, adv - g.xOffset, -g.xOffset + adv].reduce((a, b) => a > b ? a : b) + _marginCells * 2;
-    final size = Size(cols * s.cellSize, (m.height + 2) * s.cellSize);
+    if (_work != null && g.width != _glyphW) _cancelStroke(); // glyph changed under us
+    _layout(s, g);
+    final size = Size(_fieldW * s.cellSize, _fieldH * s.cellSize);
     final scheme = Theme.of(context).colorScheme;
     return Listener(
       onPointerSignal: (e) {
@@ -177,17 +268,22 @@ class _EditorCanvasState extends State<EditorCanvas> {
         child: CustomPaint(
           size: size,
           painter: _EditorPainter(
-            s.project,
-            g,
-            s.revision,
-            s.cellSize,
-            s.showGrid,
-            s.showGuides,
-            s.onionGlyph == null ? null : s.project.glyph(s.onionGlyph!),
-            _preview,
-            _drawValue == 0 ? null : paletteColor(s.project, _drawValue, scheme.onSurface),
-            s.mirrorX,
-            scheme,
+            p: s.project,
+            g: g,
+            cell: s.cellSize,
+            padX: _padX,
+            padY: _padY,
+            fieldW: _fieldW,
+            fieldH: _fieldH,
+            work: _work,
+            grid: s.showGrid,
+            guides: s.showGuides,
+            onion: s.onionGlyph == null ? null : s.project.glyph(s.onionGlyph!),
+            preview: _preview,
+            previewColor: _drawValue == 0 ? null : paletteColor(s.project, _drawValue, scheme.onSurface),
+            mirror: s.mirrorX,
+            autoWidth: s.project.usesAutoWidth(g),
+            scheme: scheme,
           ),
         ),
       ),
@@ -198,40 +294,47 @@ class _EditorCanvasState extends State<EditorCanvas> {
 class _EditorPainter extends CustomPainter {
   final Project p;
   final Glyph g;
-  final int revision;
   final double cell;
-  final bool grid, guides, mirror;
+  final int padX, padY, fieldW, fieldH;
+  final Uint8List? work;
+  final bool grid, guides, mirror, autoWidth;
   final Glyph? onion;
   final List<List<int>> preview;
   final Color? previewColor;
   final ColorScheme scheme;
-  _EditorPainter(
-    this.p,
-    this.g,
-    this.revision,
-    this.cell,
-    this.grid,
-    this.guides,
-    this.onion,
-    this.preview,
-    this.previewColor,
-    this.mirror,
-    this.scheme,
-  );
+  _EditorPainter({
+    required this.p,
+    required this.g,
+    required this.cell,
+    required this.padX,
+    required this.padY,
+    required this.fieldW,
+    required this.fieldH,
+    required this.work,
+    required this.grid,
+    required this.guides,
+    required this.onion,
+    required this.preview,
+    required this.previewColor,
+    required this.mirror,
+    required this.autoWidth,
+    required this.scheme,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
     final m = p.metrics;
-    final ox = _EditorCanvasState._marginCells * cell, oy = cell;
+    final ox = padX * cell, oy = padY * cell;
     final ink = scheme.onSurface;
     final gridRect = Rect.fromLTWH(ox, oy, g.width * cell, m.height * cell);
-    // canvas background
-    canvas.drawRect(Offset.zero & size, Paint()..color = scheme.surfaceContainerLowest);
+    // field background; the glyph's box is a little brighter
+    canvas.drawRect(Offset.zero & size, Paint()..color = scheme.surfaceContainerLow);
+    canvas.drawRect(Rect.fromLTWH(0, oy, size.width, m.height * cell), Paint()..color = scheme.surfaceContainerLowest);
     canvas.drawRect(gridRect, Paint()..color = scheme.surface);
     // zones: descender + above cap
     final zone = Paint()..color = scheme.primary.withValues(alpha: 0.05);
-    canvas.drawRect(Rect.fromLTWH(ox, oy + m.baseline * cell, g.width * cell, m.descent * cell), zone);
-    canvas.drawRect(Rect.fromLTWH(ox, oy, g.width * cell, (m.baseline - m.capHeight) * cell), zone);
+    canvas.drawRect(Rect.fromLTWH(0, oy + m.baseline * cell, size.width, m.descent * cell), zone);
+    canvas.drawRect(Rect.fromLTWH(0, oy, size.width, (m.baseline - m.capHeight) * cell), zone);
 
     // onion skin
     if (onion != null && onion != g) {
@@ -241,21 +344,34 @@ class _EditorPainter extends CustomPainter {
     if (g.components.isNotEmpty) {
       paintBitmap(canvas, p, p.resolve(g), Offset(ox, oy), cell, ink, styled: false, opacity: 0.45);
     }
-    paintBitmap(canvas, p, BitmapView(g.width, m.height, g.pixels, 0), Offset(ox, oy), cell, ink, styled: false);
+    if (work != null) {
+      paintBitmap(canvas, p, BitmapView(fieldW, fieldH, work!, 0), Offset.zero, cell, ink, styled: false);
+    } else {
+      paintBitmap(canvas, p, BitmapView(g.width, m.height, g.pixels, 0), Offset(ox, oy), cell, ink, styled: false);
+    }
 
     // shape preview
     if (preview.isNotEmpty) {
       final pp = Paint()..color = (previewColor ?? scheme.error).withValues(alpha: previewColor == null ? 0.35 : 0.7);
       for (final pt in preview) {
-        for (final x in mirror ? [pt[0], g.width - 1 - pt[0]] : [pt[0]]) {
-          if (x < 0 || pt[1] < 0 || x >= g.width || pt[1] >= m.height) continue;
-          canvas.drawRect(Rect.fromLTWH(ox + x * cell, oy + pt[1] * cell, cell, cell), pp);
+        for (final x in mirror ? [pt[0], 2 * padX + g.width - 1 - pt[0]] : [pt[0]]) {
+          if (x < 0 || pt[1] < 0 || x >= fieldW || pt[1] >= fieldH) continue;
+          canvas.drawRect(Rect.fromLTWH(x * cell, pt[1] * cell, cell, cell), pp);
         }
       }
     }
 
-    // grid
+    // grid over the whole field, stronger inside the glyph box
     if (grid && cell >= 6) {
+      final outer = Paint()
+        ..color = scheme.outlineVariant.withValues(alpha: 0.25)
+        ..strokeWidth = 1;
+      for (var x = 0; x <= fieldW; x++) {
+        canvas.drawLine(Offset(x * cell, 0), Offset(x * cell, size.height), outer);
+      }
+      for (var y = 0; y <= fieldH; y++) {
+        canvas.drawLine(Offset(0, y * cell), Offset(size.width, y * cell), outer);
+      }
       final gp = Paint()
         ..color = scheme.outlineVariant.withValues(alpha: 0.6)
         ..strokeWidth = 1;
@@ -268,8 +384,8 @@ class _EditorPainter extends CustomPainter {
     }
     if (mirror) {
       canvas.drawLine(
-        Offset(ox + g.width * cell / 2, oy - cell * 0.5),
-        Offset(ox + g.width * cell / 2, oy + (m.height + 0.5) * cell),
+        Offset(ox + g.width * cell / 2, 0),
+        Offset(ox + g.width * cell / 2, size.height),
         Paint()
           ..color = scheme.tertiary
           ..strokeWidth = 2,
@@ -308,7 +424,7 @@ class _EditorPainter extends CustomPainter {
       canvas.drawLine(Offset(advX, 0), Offset(advX, size.height), vp);
       final tp = TextPainter(
         text: TextSpan(
-          text: 'advance ${p.advanceOf(g)}',
+          text: '${autoWidth ? 'auto ' : ''}advance ${p.advanceOf(g)}',
           style: TextStyle(color: scheme.error, fontSize: 10),
         ),
         textDirection: TextDirection.ltr,

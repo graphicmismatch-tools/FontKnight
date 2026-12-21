@@ -111,8 +111,8 @@ Future<void> newProjectDialog(BuildContext context, AppState s) async {
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Create')),
+          TextButton.icon(onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close), label: const Text('Cancel')),
+          FilledButton.icon(onPressed: () => Navigator.pop(ctx, true), icon: const Icon(Icons.add), label: const Text('Create')),
         ],
       ),
     ),
@@ -221,7 +221,14 @@ class _FilesPageState extends State<FilesPage> {
           children: [
             SizedBox(
               width: 220,
-              child: IntStepper(label: 'Bitmap scale', value: _scale, min: 1, max: 16, onChanged: (v) => setState(() => _scale = v)),
+              child: IntStepper(
+                icon: Icons.zoom_in,
+                label: 'Bitmap scale',
+                value: _scale,
+                min: 1,
+                max: 16,
+                onChanged: (v) => setState(() => _scale = v),
+              ),
             ),
             DropdownButton<BmFormat>(
               value: _bmFormat,
@@ -232,7 +239,12 @@ class _FilesPageState extends State<FilesPage> {
               ],
               onChanged: (v) => setState(() => _bmFormat = v!),
             ),
-            FilterChip(label: const Text('White ink (tintable)'), selected: _whiteInk, onSelected: (v) => setState(() => _whiteInk = v)),
+            FilterChip(
+              avatar: const Icon(Icons.palette_outlined, size: 18),
+              label: const Text('White ink (tintable)'),
+              selected: _whiteInk,
+              onSelected: (v) => setState(() => _whiteInk = v),
+            ),
           ],
         ),
         action(
@@ -400,6 +412,7 @@ class _FilesPageState extends State<FilesPage> {
                 Slider(value: threshold.toDouble(), min: 16, max: 240, onChanged: (v) => set(() => threshold = v.round())),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
+                  secondary: const Icon(Icons.check_box_outline_blank),
                   value: onlyEmpty,
                   onChanged: (v) => set(() => onlyEmpty = v!),
                   title: const Text('Only fill empty glyphs (keep what I drew)'),
@@ -416,8 +429,8 @@ class _FilesPageState extends State<FilesPage> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Rasterize')),
+            TextButton.icon(onPressed: () => Navigator.pop(ctx, false), icon: const Icon(Icons.close), label: const Text('Cancel')),
+            FilledButton.icon(onPressed: () => Navigator.pop(ctx, true), icon: const Icon(Icons.grid_on), label: const Text('Rasterize')),
           ],
         ),
       ),
@@ -541,13 +554,55 @@ class _SheetImportDialogState extends State<_SheetImportDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    IntStepper(label: 'Cell width', value: o.cellW, min: 1, max: 512, onChanged: (v) => set(() => o.cellW = v)),
-                    IntStepper(label: 'Cell height', value: o.cellH, min: 1, max: 512, onChanged: (v) => set(() => o.cellH = v)),
-                    IntStepper(label: 'Columns (0 = auto)', value: o.columns, min: 0, max: 512, onChanged: (v) => set(() => o.columns = v)),
-                    IntStepper(label: 'Offset X', value: o.offsetX, min: 0, max: 4096, onChanged: (v) => set(() => o.offsetX = v)),
-                    IntStepper(label: 'Offset Y', value: o.offsetY, min: 0, max: 4096, onChanged: (v) => set(() => o.offsetY = v)),
-                    IntStepper(label: 'Gap X', value: o.gapX, min: 0, max: 64, onChanged: (v) => set(() => o.gapX = v)),
-                    IntStepper(label: 'Gap Y', value: o.gapY, min: 0, max: 64, onChanged: (v) => set(() => o.gapY = v)),
+                    IntStepper(
+                      icon: Icons.swap_horiz,
+                      label: 'Cell width',
+                      value: o.cellW,
+                      min: 1,
+                      max: 512,
+                      onChanged: (v) => set(() => o.cellW = v),
+                    ),
+                    IntStepper(
+                      icon: Icons.swap_vert,
+                      label: 'Cell height',
+                      value: o.cellH,
+                      min: 1,
+                      max: 512,
+                      onChanged: (v) => set(() => o.cellH = v),
+                    ),
+                    IntStepper(
+                      icon: Icons.view_column,
+                      label: 'Columns (0 = auto)',
+                      value: o.columns,
+                      min: 0,
+                      max: 512,
+                      onChanged: (v) => set(() => o.columns = v),
+                    ),
+                    IntStepper(
+                      icon: Icons.east,
+                      label: 'Offset X',
+                      value: o.offsetX,
+                      min: 0,
+                      max: 4096,
+                      onChanged: (v) => set(() => o.offsetX = v),
+                    ),
+                    IntStepper(
+                      icon: Icons.south,
+                      label: 'Offset Y',
+                      value: o.offsetY,
+                      min: 0,
+                      max: 4096,
+                      onChanged: (v) => set(() => o.offsetY = v),
+                    ),
+                    IntStepper(
+                      icon: Icons.space_bar,
+                      label: 'Gap X',
+                      value: o.gapX,
+                      min: 0,
+                      max: 64,
+                      onChanged: (v) => set(() => o.gapX = v),
+                    ),
+                    IntStepper(icon: Icons.height, label: 'Gap Y', value: o.gapY, min: 0, max: 64, onChanged: (v) => set(() => o.gapY = v)),
                     IntStepper(
                       label: 'Baseline row in cell',
                       value: o.baselineInCell,
@@ -571,6 +626,7 @@ class _SheetImportDialogState extends State<_SheetImportDialog> {
                     CheckboxListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
+                      secondary: const Icon(Icons.palette_outlined),
                       value: o.keepColors,
                       onChanged: (v) => set(() => o.keepColors = v!),
                       title: const Text('Keep colours (palette)'),
@@ -578,6 +634,7 @@ class _SheetImportDialogState extends State<_SheetImportDialog> {
                     CheckboxListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
+                      secondary: const Icon(Icons.content_cut),
                       value: o.trim,
                       onChanged: (v) => set(() => o.trim = v!),
                       title: const Text('Trim empty columns (proportional)'),
@@ -585,6 +642,7 @@ class _SheetImportDialogState extends State<_SheetImportDialog> {
                     CheckboxListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
+                      secondary: const Icon(Icons.find_replace),
                       value: o.replaceExisting,
                       onChanged: (v) => set(() => o.replaceExisting = v!),
                       title: const Text('Replace existing glyphs'),
@@ -603,8 +661,8 @@ class _SheetImportDialogState extends State<_SheetImportDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.pop(context, o), child: const Text('Import')),
+        TextButton.icon(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.close), label: const Text('Cancel')),
+        FilledButton.icon(onPressed: () => Navigator.pop(context, o), icon: const Icon(Icons.download), label: const Text('Import')),
       ],
     );
   }

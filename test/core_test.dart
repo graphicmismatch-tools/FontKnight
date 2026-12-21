@@ -194,4 +194,60 @@ void main() {
       expect(sugg.any((k) => k.left == 'uni0054' && k.right == 'uni006F' && k.value < 0), isTrue);
     });
   });
+
+  group('automatic width', () {
+    Project proj() => Project()..metrics.height = 8;
+
+    test('trims to ink and moves anchors with it', () {
+      final p = proj();
+      final g = p.addGlyph(p.newGlyph(unicodes: [0x61], width: 5));
+      g.exit = Anchor(4, 3);
+      // ink in columns 1..2 of a buffer whose column 0 is glyph column -3
+      final w = 10, h = p.metrics.height;
+      final buf = Uint8List(w * h);
+      buf[2 * w + 4] = 1; // glyph col 1
+      buf[5 * w + 5] = 1; // glyph col 2
+      p.commitFrame(g, buf, w, -3);
+      expect(g.width, 2);
+      expect(g.get(0, 2, h), 1);
+      expect(g.get(1, 5, h), 1);
+      expect(g.exit!.x, 3);
+      expect(g.xOffset, 0);
+      expect(p.advanceOf(g), 2 + p.metrics.spacing);
+    });
+
+    test('drawing left of a manual-width glyph grows it and keeps the ink in place', () {
+      final p = proj();
+      final g = p.addGlyph(p.newGlyph(unicodes: [0x62], width: 4))..autoWidth = false;
+      final h = p.metrics.height;
+      g.set(0, 1, h, 1);
+      final w = 8;
+      final buf = Uint8List(w * h);
+      buf[1 * w + 2] = 1; // glyph col 0 (existing)
+      buf[4 * w + 0] = 1; // glyph col -2 (new, left of the box)
+      p.commitFrame(g, buf, w, -2);
+      expect(g.width, 6);
+      expect(g.xOffset, -2);
+      expect(g.get(2, 1, h), 1);
+      expect(g.get(0, 4, h), 1);
+    });
+
+    test('empty glyphs keep their width; setting by hand turns auto off in the file', () {
+      final p = proj();
+      final g = p.addGlyph(p.newGlyph(unicodes: [0x20], width: 3));
+      p.autoFit(g);
+      expect(g.width, 3);
+      g.autoWidth = false;
+      final back = Project.fromJsonString(p.toJsonString());
+      expect(back.glyphForChar(0x20)!.autoWidth, isFalse);
+    });
+
+    test('raising the line height moves cursive anchors down', () {
+      final p = proj();
+      final g = p.addGlyph(p.newGlyph(unicodes: [0x63], width: 3));
+      g.entry = Anchor(0, 4);
+      p.setVertical(p.metrics.baseline + 2, p.metrics.descent);
+      expect(g.entry!.y, 6);
+    });
+  });
 }
