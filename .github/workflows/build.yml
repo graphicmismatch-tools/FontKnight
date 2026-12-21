@@ -110,8 +110,31 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-      - run: flutter build apk --release
-      - run: flutter build appbundle --release
+      # The Gradle plugin portal sometimes fails to serve Kotlin artifacts
+      # ("Could not find org.jetbrains.kotlin:kotlin-stdlib"). Also look in
+      # Maven Central and Google for every build, including Flutter's own.
+      - name: Gradle repository fallback
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/repos.gradle <<'GRADLE'
+          beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  mavenCentral()
+                  google()
+                  gradlePluginPortal()
+              }
+          }
+          GRADLE
+      - name: Build APK and app bundle
+        run: |
+          for attempt in 1 2 3; do
+            if flutter build apk --release && flutter build appbundle --release; then
+              exit 0
+            fi
+            echo "Android build failed (attempt $attempt), retrying in 30 s"
+            sleep 30
+          done
+          exit 1
       - run: |
           cp build/app/outputs/flutter-apk/app-release.apk FontKnight-android.apk
           cp build/app/outputs/bundle/release/app-release.aab FontKnight-android.aab
