@@ -193,6 +193,13 @@ Future<bool> confirm(BuildContext context, String title, String message, {String
   return r ?? false;
 }
 
+/// The message of an exception, without its class name.
+String errorText(Object e) => switch (e) {
+  FormatException(:final message) => message,
+  StateError(:final message) => message,
+  _ => '$e',
+};
+
 /// Parse "-3", "+2" etc.
 int? parseIntLoose(String s) => int.tryParse(s.trim().replaceFirst('+', ''));
 

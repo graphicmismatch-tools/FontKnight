@@ -92,8 +92,10 @@ Uint8List ligatureSubst(List<LigRule> rules) {
 }
 
 /// GPOS lookup type 2, format 1 (glyph pairs, XAdvance on the first glyph).
+/// Right-to-left text also needs the glyph itself moved ([rtl]: XPlacement + XAdvance), or the
+/// space would change on its far side.
 /// Split into several subtables if needed to keep 16-bit offsets valid.
-List<Uint8List> pairPos(List<(int, int, int)> pairs) {
+List<Uint8List> pairPos(List<(int, int, int)> pairs, {bool rtl = false}) {
   final byFirst = <int, List<(int, int)>>{};
   for (final (l, r, v) in pairs) {
     byFirst.putIfAbsent(l, () => []).add((r, v));
@@ -108,7 +110,7 @@ List<Uint8List> pairPos(List<(int, int, int)> pairs) {
     w.u16(1);
     final covAt = w.length;
     w.u16(0);
-    w.u16(0x0004); // valueFormat1: XAdvance
+    w.u16(rtl ? 0x0005 : 0x0004); // valueFormat1
     w.u16(0); // valueFormat2
     w.u16(chunk.length);
     final pos = <int>[];
@@ -122,6 +124,7 @@ List<Uint8List> pairPos(List<(int, int, int)> pairs) {
       w.u16(recs.length);
       for (final (r, v) in recs) {
         w.u16(r);
+        if (rtl) w.i16(v);
         w.i16(v);
       }
     }
@@ -133,7 +136,7 @@ List<Uint8List> pairPos(List<(int, int, int)> pairs) {
   }
 
   for (final f in firsts) {
-    final s = 4 + 4 * byFirst[f]!.length;
+    final s = 4 + (rtl ? 6 : 4) * byFirst[f]!.length;
     if (size + s > 60000) flush();
     chunk.add(f);
     size += s;
@@ -323,6 +326,73 @@ Uint8List chainContextSubst({
   for (var i = 0; i < covs.length; i++) {
     w.setU16(covPos[i], w.length);
     w.bytes(coverageTable(covs[i]));
+  }
+  return w.toBytes();
+}
+
+/// GPOS lookup type 4 (mark to base) or 6 (mark to mark), format 1, for one anchor name.
+/// Both maps: glyph id -> anchor in font units.
+Uint8List markPos(Map<int, (int, int)> marks, Map<int, (int, int)> bases) {
+  final mk = marks.keys.toList()..sort(), bs = bases.keys.toList()..sort();
+  void anchor(ByteWriter w, (int, int) a) {
+    w
+      ..u16(1)
+      ..i16(a.$1)
+      ..i16(a.$2);
+  }
+
+  final markArray = ByteWriter()..u16(mk.length);
+  for (var i = 0; i < mk.length; i++) {
+    markArray
+      ..u16(0) // class
+      ..u16(2 + mk.length * 4 + i * 6);
+  }
+  for (final g in mk) {
+    anchor(markArray, marks[g]!);
+  }
+  final baseArray = ByteWriter()..u16(bs.length);
+  for (var i = 0; i < bs.length; i++) {
+    baseArray.u16(2 + bs.length * 2 + i * 6);
+  }
+  for (final g in bs) {
+    anchor(baseArray, bases[g]!);
+  }
+  final mc = coverageTable(mk), bc = coverageTable(bs);
+  final w = ByteWriter()
+    ..u16(1)
+    ..u16(12)
+    ..u16(12 + mc.length)
+    ..u16(1)
+    ..u16(12 + mc.length + bc.length)
+    ..u16(12 + mc.length + bc.length + markArray.length)
+    ..bytes(mc)
+    ..bytes(bc)
+    ..bytes(markArray.toBytes())
+    ..bytes(baseArray.toBytes());
+  return w.toBytes();
+}
+
+/// GDEF with glyph classes only (1 = base, 2 = ligature, 3 = mark).
+Uint8List gdefTable(Map<int, int> classes) {
+  final gids = classes.keys.toList()..sort();
+  final ranges = <List<int>>[];
+  for (final g in gids) {
+    if (ranges.isNotEmpty && ranges.last[1] == g - 1 && ranges.last[2] == classes[g]) {
+      ranges.last[1] = g;
+    } else {
+      ranges.add([g, g, classes[g]!]);
+    }
+  }
+  final w = ByteWriter()
+    ..u32(0x00010000)
+    ..u16(12)
+    ..u16(0)
+    ..u16(0)
+    ..u16(0)
+    ..u16(2)
+    ..u16(ranges.length);
+  for (final r in ranges) {
+    r.forEach(w.u16);
   }
   return w.toBytes();
 }

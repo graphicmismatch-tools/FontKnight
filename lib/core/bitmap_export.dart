@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io' show ZLibEncoder;
 import 'dart:typed_data';
 
+import 'bitmap_fonts.dart';
 import 'model.dart';
 
 // ---------------- PNG ----------------
@@ -256,60 +257,38 @@ String _xml(String s) => s.replaceAll('&', '&amp;').replaceAll('"', '&quot;').re
 // ---------------- BDF ----------------
 String buildBdf(Project p) {
   final m = p.metrics;
-  final glyphs = p.glyphs.where((g) => g.unicodes.isNotEmpty).toList();
-  final sb = StringBuffer();
-  final fam = p.meta.family.replaceAll('-', ' ');
-  var maxW = 1;
-  for (final g in glyphs) {
-    if (g.width > maxW) maxW = g.width;
+  final glyphs = x11Glyphs(p);
+  final ink = [for (final e in glyphs) e.$2];
+  final props = x11Properties(p, ink);
+  final font = props.remove('FONT');
+  var left = 0, right = 1, top = m.baseline, bottom = -m.descent;
+  for (final g in ink) {
+    if (g.left < left) left = g.left;
+    if (g.left + g.w > right) right = g.left + g.w;
+    if (g.h > 0 && g.top > top) top = g.top;
+    if (g.h > 0 && g.bottom < bottom) bottom = g.bottom;
   }
-  sb.writeln('STARTFONT 2.1');
-  sb.writeln(
-    'FONT -FontKnight-$fam-Medium-R-Normal--${m.height}-${m.height * 10}-75-75-${m.monospace ? 'C' : 'P'}-${maxW * 10}-ISO10646-1',
-  );
-  sb.writeln('SIZE ${m.height} 75 75');
-  sb.writeln('FONTBOUNDINGBOX $maxW ${m.height} 0 ${-m.descent}');
-  sb.writeln('STARTPROPERTIES 8');
-  sb.writeln('FAMILY_NAME "${p.meta.family}"');
-  sb.writeln('WEIGHT_NAME "Medium"');
-  sb.writeln('FONT_ASCENT ${m.baseline}');
-  sb.writeln('FONT_DESCENT ${m.descent}');
-  sb.writeln('X_HEIGHT ${m.xHeight}');
-  sb.writeln('CAP_HEIGHT ${m.capHeight}');
-  sb.writeln('DEFAULT_CHAR 32');
-  sb.writeln('COPYRIGHT "${p.meta.copyright.replaceAll('"', "'")}"');
-  sb.writeln('ENDPROPERTIES');
-  final entries = <(int, Glyph)>[];
-  for (final g in glyphs) {
-    for (final cp in g.unicodes) {
-      entries.add((cp, g));
-    }
-  }
-  entries.sort((a, b) => a.$1.compareTo(b.$1));
-  sb.writeln('CHARS ${entries.length}');
-  for (final (cp, g) in entries) {
-    final bv = p.resolve(g);
-    final b = bitmapBox(bv.pixels, bv.width, bv.height);
-    final adv = p.advanceOf(g);
-    sb.writeln('STARTCHAR ${g.name}');
-    sb.writeln('ENCODING $cp');
-    sb.writeln('SWIDTH ${(adv * 1000 / m.height).round()} 0');
-    sb.writeln('DWIDTH $adv 0');
-    if (b == null) {
-      sb.writeln('BBX 0 0 0 0');
-      sb.writeln('BITMAP');
-    } else {
-      final w = b.x1 - b.x0 + 1, h = b.y1 - b.y0 + 1;
-      sb.writeln('BBX $w $h ${b.x0 + bv.xOffset} ${m.baseline - b.y1 - 1}');
-      sb.writeln('BITMAP');
-      final bytesPerRow = (w + 7) >> 3;
-      for (var y = b.y0; y <= b.y1; y++) {
-        final row = Uint8List(bytesPerRow);
-        for (var x = 0; x < w; x++) {
-          if (bv.get(b.x0 + x, y) != 0) row[x >> 3] |= 0x80 >> (x & 7);
-        }
-        sb.writeln(row.map((v) => v.toRadixString(16).padLeft(2, '0').toUpperCase()).join());
-      }
+  final sb = StringBuffer()
+    ..writeln('STARTFONT 2.1')
+    ..writeln('FONT $font')
+    ..writeln('SIZE ${m.height} 72 72')
+    ..writeln('FONTBOUNDINGBOX ${right - left} ${top - bottom} $left $bottom')
+    ..writeln('STARTPROPERTIES ${props.length}');
+  props.forEach((k, v) => sb.writeln(v is String ? '$k "${v.replaceAll('"', '""')}"' : '$k $v'));
+  sb
+    ..writeln('ENDPROPERTIES')
+    ..writeln('CHARS ${glyphs.length}');
+  for (final (cp, g) in glyphs) {
+    sb
+      ..writeln('STARTCHAR ${g.name}')
+      ..writeln('ENCODING $cp')
+      ..writeln('SWIDTH ${(g.advance * 1000 / m.height).round()} 0')
+      ..writeln('DWIDTH ${g.advance} 0')
+      ..writeln('BBX ${g.w} ${g.h} ${g.left} ${g.bottom}')
+      ..writeln('BITMAP');
+    final bits = g.packed(), stride = (g.w + 7) >> 3;
+    for (var y = 0; y < g.h; y++) {
+      sb.writeln(bits.sublist(y * stride, (y + 1) * stride).map((v) => v.toRadixString(16).padLeft(2, '0').toUpperCase()).join());
     }
     sb.writeln('ENDCHAR');
   }
@@ -358,6 +337,7 @@ ExportBundle buildSpriteSheet(Project p, SheetOptions o) {
       'xOffset': g.xOffset * s,
       if (g.entry != null) 'entry': {'x': g.entry!.x * s, 'y': g.entry!.y * s},
       if (g.exit != null) 'exit': {'x': g.exit!.x * s, 'y': g.exit!.y * s},
+      if (g.anchors.isNotEmpty) 'anchors': g.anchors.map((k, a) => MapEntry(k, {'x': a.x * s, 'y': a.y * s})),
     });
   }
   final base = _fileBase(p);

@@ -23,7 +23,32 @@ String sanitizeGlyphName(String name) {
   return n.length > 63 ? n.substring(0, 63) : n;
 }
 
+/// Combining marks that attach to the preceding letter (nonspacing marks of the scripts
+/// FontKnight has presets for).
+bool isCombiningMark(int cp) => _markRanges.any((r) => cp >= r.$1 && cp <= r.$2);
+
+const _markRanges = [
+  (0x300, 0x36F), (0x483, 0x487), (0x591, 0x5BD), (0x5BF, 0x5BF), (0x5C1, 0x5C2), (0x5C4, 0x5C5), //
+  (0x5C7, 0x5C7), (0x610, 0x61A), (0x64B, 0x65F), (0x670, 0x670), (0x6D6, 0x6DC), (0x6DF, 0x6E4),
+  (0x6E7, 0x6E8), (0x6EA, 0x6ED), (0x900, 0x902), (0x93A, 0x93A), (0x93C, 0x93C), (0x941, 0x948),
+  (0x94D, 0x94D), (0x951, 0x957), (0x962, 0x963), (0xE31, 0xE31), (0xE34, 0xE3A), (0xE47, 0xE4E),
+  (0x1AB0, 0x1ACE), (0x1DC0, 0x1DFF), (0x20D0, 0x20F0), (0x3099, 0x309A), (0xFE20, 0xFE2F),
+];
+
 String cpLabel(int cp) => 'U+${cp.toRadixString(16).toUpperCase().padLeft(4, '0')}';
+
+/// OS/2 weight classes and their usual names.
+const weightNames = {
+  100: 'Thin',
+  200: 'Extra Light',
+  300: 'Light',
+  400: 'Regular',
+  500: 'Medium',
+  600: 'Semi Bold',
+  700: 'Bold',
+  800: 'Extra Bold',
+  900: 'Black',
+};
 
 class FontMeta {
   String family = 'My Pixel Font';
@@ -35,9 +60,15 @@ class FontMeta {
   String url = '';
   String description = 'Made with FontKnight';
   bool italic = false;
+  int weight = 400; // OS/2 usWeightClass
+  int widthClass = 5; // OS/2 usWidthClass, 1 (narrowest) .. 9
+  String vendor = ''; // 4-letter OS/2 vendor id, also the X11 foundry
 
   Map<String, dynamic> toJson() => {
     'italic': italic,
+    'weight': weight,
+    'widthClass': widthClass,
+    'vendor': vendor,
     'family': family,
     'style': style,
     'version': version,
@@ -57,6 +88,9 @@ class FontMeta {
     url = j['url'] ?? '';
     description = j['description'] ?? '';
     italic = j['italic'] ?? false;
+    weight = j['weight'] ?? 400;
+    widthClass = j['widthClass'] ?? 5;
+    vendor = j['vendor'] ?? '';
   }
 }
 
@@ -148,6 +182,12 @@ class Glyph {
   /// Cursive attachment (pixel cell coordinates in this glyph's grid). The next glyph's
   /// entry pixel is placed exactly on this glyph's exit pixel.
   Anchor? entry, exit;
+
+  /// Mark attachment points: a base has "top"; the marks that sit there have "_top".
+  Map<String, Anchor> anchors = {};
+
+  /// Every anchor, for operations that move the pixels.
+  Iterable<Anchor> get allAnchors => [?entry, ?exit, ...anchors.values];
 
   Glyph({required this.name, List<int>? unicodes, required this.width, required int height})
     : unicodes = unicodes ?? [],
@@ -266,6 +306,10 @@ class Project {
   final List<Substitution> substitutions = [];
   final List<ContextRule> contextRules = [];
   final List<String> presets = [];
+
+  /// The same font hand-drawn at other pixel sizes. Each is a full project of its own;
+  /// exports that support several sizes include them.
+  final List<Project> strikes = [];
 
   final Map<String, Glyph> _byName = {};
   final Map<int, Glyph> _byCp = {};
@@ -441,7 +485,8 @@ class Project {
   /// trimmed to the ink; otherwise it grows to include any ink drawn outside it.
   /// Components and cursive anchors move with the ink.
   /// [trim] and [keepPosition] override what automatic width would choose.
-  void commitFrame(Glyph g, Uint8List buf, int w, int left, {bool? trim, bool? keepPosition}) {
+  /// Returns the old column that became column 0.
+  int commitFrame(Glyph g, Uint8List buf, int w, int left, {bool? trim, bool? keepPosition}) {
     final h = metrics.height;
     int? lo, hi;
     final own = bitmapBox(buf, w, h);
@@ -481,13 +526,17 @@ class Project {
       for (final c in g.components) {
         c.dx -= x0;
       }
-      for (final a in [g.entry, g.exit]) {
-        if (a != null) a.x -= x0;
+      for (final a in g.allAnchors) {
+        a.x -= x0;
       }
       // keep the drawing where it was relative to the pen unless the width is automatic
       if (keepPosition ?? !auto) g.xOffset += x0;
     }
+    return x0;
   }
+
+  /// True for combining marks: they sit on the letter before them and take no space.
+  bool isMark(Glyph g) => g.unicodes.any(isCombiningMark) || g.anchors.keys.any((k) => k.startsWith('_'));
 
   /// Trim [g] to its ink if its width is automatic.
   void autoFit(Glyph g) {
@@ -512,8 +561,8 @@ class Project {
         out.setRange(ny * g.width, (ny + 1) * g.width, g.pixels, y * g.width);
       }
       g.pixels = out;
-      for (final a in [g.entry, g.exit]) {
-        if (a != null) a.y += dy;
+      for (final a in g.allAnchors) {
+        a.y += dy;
       }
     }
     metrics.height = newH;
@@ -583,6 +632,7 @@ class Project {
       'render': render.toJson(),
       'palette': palette,
       'presets': presets,
+      if (strikes.isNotEmpty) 'strikes': strikes.map((s) => s.toJson()).toList(),
       'kerning': kerning.map((k) => k.toJson()).toList(),
       'kernClasses': kernClasses,
       'ligatures': ligatures.map((l) => l.toJson()).toList(),
@@ -608,6 +658,7 @@ class Project {
           if (g.components.isNotEmpty) 'components': g.components.map((c) => c.toJson()).toList(),
           if (g.entry != null) 'entry': g.entry!.toJson(),
           if (g.exit != null) 'exit': g.exit!.toJson(),
+          if (g.anchors.isNotEmpty) 'anchors': g.anchors.map((k, a) => MapEntry(k, a.toJson())),
           'rows': rows,
         };
       }).toList(),
@@ -651,6 +702,7 @@ class Project {
       g.autoWidth = gd['autoWidth'] ?? true;
       g.entry = Anchor.fromJson(gd['entry']);
       g.exit = Anchor.fromJson(gd['exit']);
+      (gd['anchors'] as Map? ?? {}).forEach((k, a) => g.anchors[k as String] = Anchor.fromJson(a)!);
       for (final c in (gd['components'] ?? []) as List) {
         g.components.add(Component(c['glyph'], c['dx'], c['dy']));
       }
@@ -666,6 +718,9 @@ class Project {
         }
       }
       p.glyphs.add(g);
+    }
+    for (final s in (j['strikes'] ?? []) as List) {
+      p.strikes.add(fromJson(Map<String, dynamic>.from(s as Map)));
     }
     p.reindex();
     return p;

@@ -5,6 +5,7 @@ import 'dart:io' show ZLibEncoder;
 import 'dart:typed_data';
 
 import 'binary.dart';
+import 'bitmap_fonts.dart';
 import 'cff.dart';
 import 'layout.dart';
 import 'model.dart';
@@ -18,11 +19,15 @@ class FontBuildOptions {
   bool includeKernTable; // legacy 'kern' table for older engines
   bool includeColor; // COLR/CPAL colour layers
   bool includeLayout; // GSUB/GPOS
+  bool includeBitmaps; // EBLC/EBDT strikes: this size and every other pixel size
+  bool bitmapOnly; // no outlines at all (.otb)
   FontBuildOptions({
     this.format = OutlineFormat.truetype,
     this.includeKernTable = true,
     this.includeColor = true,
     this.includeLayout = true,
+    this.includeBitmaps = false,
+    this.bitmapOnly = false,
   });
 }
 
@@ -54,7 +59,7 @@ BuiltFont buildFont(Project p, [FontBuildOptions? opts]) {
   final m = p.metrics;
   final u = m.effectiveUnitsPerPixel;
   final upm = m.unitsPerEm;
-  final isCff = opts.format == OutlineFormat.cff;
+  final isCff = opts.format == OutlineFormat.cff && !opts.bitmapOnly;
 
   // ---- glyph set ----
   final glyphs = <_G>[];
@@ -86,7 +91,7 @@ BuiltFont buildFont(Project p, [FontBuildOptions? opts]) {
 
   // ---- colour layers (COLR v0) ----
   final colrBase = <int, List<(int, int)>>{}; // base gid -> [(layer gid, palette idx)]
-  if (opts.includeColor && p.usesColor) {
+  if (opts.includeColor && !opts.bitmapOnly && p.usesColor) {
     for (final g in p.glyphs) {
       final bv = resolved[g.name]!;
       final colors = bv.pixels.where((v) => v != 0).toSet().toList()..sort();
@@ -158,13 +163,41 @@ BuiltFont buildFont(Project p, [FontBuildOptions? opts]) {
     final loca = ByteWriter();
     for (final g in glyphs) {
       loca.u32(glyf.length);
-      if (g.contours.isEmpty) continue;
+      if (g.contours.isEmpty || opts.bitmapOnly) continue;
       _writeSimpleGlyph(glyf, g);
       glyf.pad4();
     }
     loca.u32(glyf.length);
     tables['glyf'] = glyf.toBytes();
     tables['loca'] = loca.toBytes();
+  }
+
+  // ---- bitmap strikes ----
+  if (opts.includeBitmaps || opts.bitmapOnly) {
+    final sizes = <int, Project>{};
+    for (final s in [p, ...p.strikes]) {
+      if (sizes.containsKey(s.metrics.height)) {
+        warnings.add('Two sizes are ${s.metrics.height} px tall; only the first was embedded.');
+      }
+      sizes.putIfAbsent(s.metrics.height, () => s);
+    }
+    final t = buildStrikeTables([
+      for (final h in sizes.keys.toList()..sort())
+        (
+          project: sizes[h]!,
+          glyphs: [
+            _notdefInk(sizes[h]!.metrics),
+            for (final g in p.glyphs)
+              switch (identical(sizes[h], p) ? g : strikeGlyph(sizes[h]!, g)) {
+                null => null,
+                final sg => InkGlyph.of(sizes[h]!, sg),
+              },
+          ],
+        ),
+    ]);
+    tables['EBLC'] = t.eblc;
+    tables['EBDT'] = t.ebdt;
+    if (colrBase.isNotEmpty) warnings.add('Embedded bitmaps are one colour; some programs show them instead of the colour layers.');
   }
 
   // ---- head ----
@@ -182,7 +215,7 @@ BuiltFont buildFont(Project p, [FontBuildOptions? opts]) {
   head.i16(all.yMin);
   head.i16(all.xMax);
   head.i16(all.yMax);
-  head.u16(p.meta.italic ? 0x0002 : 0); // macStyle
+  head.u16((p.meta.weight >= 700 ? 1 : 0) | (p.meta.italic ? 2 : 0)); // macStyle
   head.u16(m.height.clamp(6, 255)); // lowestRecPPEM: native pixel size
   head.i16(2);
   head.i16(1); // long loca
@@ -296,28 +329,75 @@ BuiltFont buildFont(Project p, [FontBuildOptions? opts]) {
   if (opts.includeLayout) {
     final gposLookups = <Lookup>[];
     final gposFeatures = <FeatureDef>[];
+    // glyph classes, so text engines know which glyphs are combining marks
+    final markGids = {
+      for (final g in p.glyphs)
+        if (p.isMark(g)) nameToGid[g.name]!,
+    };
+    final hasAnchors = p.glyphs.any((g) => g.anchors.isNotEmpty);
+    if (hasAnchors) {
+      final ligGids = p.ligatures.map((l) => nameToGid[l.glyph]).toSet();
+      tables['GDEF'] = gdefTable({
+        for (final g in p.glyphs)
+          nameToGid[g.name]!: markGids.contains(nameToGid[g.name])
+              ? 3
+              : ligGids.contains(nameToGid[g.name])
+              ? 2
+              : 1,
+      });
+    }
+    // with marks attached, letters kern and join across them (IgnoreMarks)
+    final skipMarks = hasAnchors && !pairs.any((k) => markGids.contains(k.$1) || markGids.contains(k.$2)) ? 0x0008 : 0;
     if (pairs.isNotEmpty) {
-      gposFeatures.add(FeatureDef('kern', [gposLookups.length]));
-      gposLookups.add(Lookup(2, pairPos(pairs)));
+      final rtlGids = {
+        for (final g in p.glyphs)
+          if (isRtlGlyph(p, g)) nameToGid[g.name]!,
+      };
+      final ids = <int>[];
+      for (final rtl in [false, true]) {
+        final part = pairs.where((k) => rtlGids.contains(k.$1) == rtl).toList();
+        if (part.isEmpty) continue;
+        ids.add(gposLookups.length);
+        gposLookups.add(Lookup(2, pairPos(part, rtl: rtl), flag: skipMarks));
+      }
+      gposFeatures.add(FeatureDef('kern', ids));
     }
     // cursive attachment: entry/exit anchors (cell bottom-left corners, so pixels coincide)
     final ltr = <int, ((int, int)?, (int, int)?)>{}, rtl = <int, ((int, int)?, (int, int)?)>{};
     for (final g in p.glyphs) {
       if (g.entry == null && g.exit == null) continue;
       (int, int)? conv(Anchor? a) => a == null ? null : ((a.x + g.xOffset) * u, (m.baseline - a.y - 1) * u);
-      final isRtl = _isRtlGlyph(p, g);
+      final isRtl = isRtlGlyph(p, g);
       (isRtl ? rtl : ltr)[nameToGid[g.name]!] = (conv(g.entry), conv(g.exit));
     }
     final cursLookups = <int>[];
     if (ltr.isNotEmpty) {
       cursLookups.add(gposLookups.length);
-      gposLookups.add(Lookup(3, [cursivePos(ltr)]));
+      gposLookups.add(Lookup(3, [cursivePos(ltr)], flag: skipMarks));
     }
     if (rtl.isNotEmpty) {
       cursLookups.add(gposLookups.length);
-      gposLookups.add(Lookup(3, [cursivePos(rtl)], flag: 0x0001)); // RightToLeft
+      gposLookups.add(Lookup(3, [cursivePos(rtl)], flag: 0x0001 | skipMarks)); // RightToLeft
     }
     if (cursLookups.isNotEmpty) gposFeatures.add(FeatureDef('curs', cursLookups));
+    // mark attachment: "_top" on a mark meets "top" on a letter (mark) or another mark (mkmk)
+    for (final onMarks in [false, true]) {
+      final ids = <int>[];
+      for (final name in markAnchorNames(p)) {
+        final marks = <int, (int, int)>{}, bases = <int, (int, int)>{};
+        for (final g in p.glyphs) {
+          final gid = nameToGid[g.name]!;
+          (int, int) conv(Anchor a) => ((a.x + g.xOffset) * u, (m.baseline - a.y - 1) * u);
+          final a = g.anchors['_$name'], b = g.anchors[name];
+          if (a != null) marks[gid] = conv(a);
+          if (b != null && markGids.contains(gid) == onMarks) bases[gid] = conv(b);
+        }
+        if (marks.isEmpty || bases.isEmpty) continue;
+        ids.add(gposLookups.length);
+        gposLookups.add(Lookup(onMarks ? 6 : 4, [markPos(marks, bases)]));
+      }
+      if (ids.isNotEmpty) gposFeatures.add(FeatureDef(onMarks ? 'mkmk' : 'mark', ids));
+    }
     if (gposLookups.isNotEmpty) {
       tables['GPOS'] = buildLayoutTable(gpos: true, scripts: scriptList, features: gposFeatures, lookups: gposLookups);
     }
@@ -460,7 +540,29 @@ BuiltFont buildFont(Project p, [FontBuildOptions? opts]) {
   return BuiltFont(_assemble(tables, isCff), tables, isCff, warnings);
 }
 
-bool _isRtlGlyph(Project p, Glyph g) {
+/// Anchor names used by at least one mark, without the leading underscore.
+List<String> markAnchorNames(Project p) =>
+    {for (final g in p.glyphs) ...g.anchors.keys.where((k) => k.startsWith('_') && k.length > 1).map((k) => k.substring(1))}.toList()
+      ..sort();
+
+InkGlyph _notdefInk(Metrics m) {
+  final w = m.defaultWidth, h = m.capHeight;
+  return InkGlyph(
+    '.notdef',
+    const [],
+    w,
+    h,
+    0,
+    h,
+    w + m.spacing,
+    Uint8List.fromList([
+      for (var y = 0; y < h; y++)
+        for (var x = 0; x < w; x++) x == 0 || y == 0 || x == w - 1 || y == h - 1 ? 1 : 0,
+    ]),
+  );
+}
+
+bool isRtlGlyph(Project p, Glyph g) {
   bool rtlCp(int cp) => (cp >= 0x590 && cp <= 0x8FF) || (cp >= 0xFB1D && cp <= 0xFEFF);
   if (g.unicodes.any(rtlCp)) return true;
   final base = p.glyph(g.name.split('.').first);
@@ -617,10 +719,14 @@ Uint8List _cmap(Map<int, int> map) {
 Uint8List _name(Project p) {
   final meta = p.meta;
   final ps = postscriptName(p);
+  // Menus group fonts in fours (regular/bold/italic/bold italic). Any other style becomes
+  // its own group, with the real family and style in the typographic names (16/17).
+  final standard = const {'Regular', 'Bold', 'Italic', 'Bold Italic'}.contains(meta.style);
+  final plain = [if (meta.weight >= 700) 'Bold', if (meta.italic) 'Italic'].join(' ');
   final records = <int, String>{
     if (meta.copyright.isNotEmpty) 0: meta.copyright,
-    1: meta.family,
-    2: meta.style,
+    1: standard ? meta.family : '${meta.family} ${meta.style}',
+    2: standard ? meta.style : (plain.isEmpty ? 'Regular' : plain),
     3: 'FontKnight: ${meta.family} ${meta.style}: ${meta.version}',
     4: meta.style == 'Regular' ? meta.family : '${meta.family} ${meta.style}',
     5: 'Version ${meta.version}',
@@ -629,6 +735,8 @@ Uint8List _name(Project p) {
     if (meta.description.isNotEmpty) 10: meta.description,
     if (meta.url.isNotEmpty) 11: meta.url,
     if (meta.license.isNotEmpty) 13: meta.license,
+    if (!standard) 16: meta.family,
+    if (!standard) 17: meta.style,
   };
   final strData = ByteWriter();
   final recs = <(int, int, int)>[];
@@ -746,8 +854,8 @@ Uint8List _os2(Project p, Iterable<int> cps, int u, Bounds all, int avgWidth, in
   final w = ByteWriter();
   w.u16(4);
   w.i16(avgWidth);
-  w.u16(400);
-  w.u16(5);
+  w.u16(p.meta.weight);
+  w.u16(p.meta.widthClass);
   w.u16(0); // fsType: installable
   final em = m.unitsPerEm;
   w.i16((em * 0.65).round());
@@ -761,12 +869,15 @@ Uint8List _os2(Project p, Iterable<int> cps, int u, Bounds all, int avgWidth, in
   w.i16(u); // strikeout size
   w.i16((m.xHeight * u / 2).round()); // strikeout position
   w.i16(0);
-  w.bytes([2, 0, 5, 3, 0, 0, 0, 0, 0, 0]); // panose (sans, mono-ish default)
+  w.bytes([2, 0, (p.meta.weight / 100).round() + 1, m.monospace ? 9 : 3, 0, 0, 0, 0, 0, 0]); // panose: weight, proportion
   for (final r in ranges) {
     w.u32(r);
   }
-  w.tag('FKNT');
-  w.u16((p.meta.italic ? 0x01 : 0x40) | 0x80); // ITALIC or REGULAR, USE_TYPO_METRICS
+  final vendor = p.meta.vendor.replaceAll(RegExp(r'[^\x20-\x7e]'), '');
+  w.tag(vendor.isEmpty ? 'FKNT' : vendor.substring(0, math.min(4, vendor.length)));
+  final bold = p.meta.weight >= 700;
+  // ITALIC, BOLD, or REGULAR if neither; USE_TYPO_METRICS
+  w.u16((p.meta.italic ? 0x01 : 0) | (bold ? 0x20 : 0) | (bold || p.meta.italic ? 0 : 0x40) | 0x80);
   w.u16(first > last ? 0x20 : first);
   w.u16(first > last ? 0x20 : last);
   w.i16(asc);

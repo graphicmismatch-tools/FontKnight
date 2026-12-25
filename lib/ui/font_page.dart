@@ -4,6 +4,7 @@ import '../core/model.dart';
 import '../core/presets.dart';
 import 'app_state.dart';
 import 'pixel_paint.dart';
+import 'sizes_card.dart';
 import 'widgets.dart';
 
 class FontPage extends StatelessWidget {
@@ -15,7 +16,7 @@ class FontPage extends StatelessWidget {
       builder: (context, c) {
         final wide = c.maxWidth > 1000;
         const left = [_CharsetsCard(), _InfoCard()];
-        const right = [_MetricsCard(), _StyleCard(), _PaletteCard()];
+        const right = [_MetricsCard(), SizesCard(), _StyleCard(), _PaletteCard()];
         if (wide) {
           return SingleChildScrollView(
             padding: const EdgeInsets.all(16),
@@ -61,11 +62,63 @@ class _InfoCard extends StatelessWidget {
       children: [
         f('Family name', m.family, (v) => m.family = v.trim().isEmpty ? 'Untitled' : v.trim()),
         f('Style', m.style, (v) => m.style = v.trim().isEmpty ? 'Regular' : v.trim(), hint: 'Regular, Bold, Italic…'),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            children: [
+              DropdownMenu<int>(
+                label: const Text('Weight'),
+                width: 180,
+                initialSelection: m.weight,
+                requestFocusOnTap: false,
+                dropdownMenuEntries: [for (final e in weightNames.entries) DropdownMenuEntry(value: e.key, label: '${e.value} (${e.key})')],
+                onSelected: (v) {
+                  s.beginProjectEdit();
+                  m.weight = v ?? 400;
+                  // keep the style name in step while it is one of the standard four
+                  if (const {'Regular', 'Bold', 'Italic', 'Bold Italic'}.contains(m.style)) {
+                    m.style = [if (m.weight >= 700) 'Bold', if (m.italic) 'Italic'].join(' ');
+                    if (m.style.isEmpty) m.style = 'Regular';
+                  }
+                  s.touch();
+                },
+              ),
+              DropdownMenu<int>(
+                label: const Text('Width'),
+                width: 180,
+                initialSelection: m.widthClass,
+                requestFocusOnTap: false,
+                dropdownMenuEntries: [
+                  for (final (i, n) in const [
+                    'Ultra condensed',
+                    'Extra condensed',
+                    'Condensed',
+                    'Semi condensed',
+                    'Normal',
+                    'Semi expanded',
+                    'Expanded',
+                    'Extra expanded',
+                    'Ultra expanded',
+                  ].indexed)
+                    DropdownMenuEntry(value: i + 1, label: n),
+                ],
+                onSelected: (v) {
+                  s.beginProjectEdit();
+                  m.widthClass = v ?? 5;
+                  s.touch();
+                },
+              ),
+            ],
+          ),
+        ),
         f('Version', m.version, (v) => m.version = v, hint: '1.000'),
         f('Designer', m.designer, (v) => m.designer = v),
         f('Copyright', m.copyright, (v) => m.copyright = v),
         f('License', m.license, (v) => m.license = v, lines: 2, hint: 'e.g. SIL Open Font License 1.1 / CC0 / All rights reserved'),
         f('URL', m.url, (v) => m.url = v),
+        f('Vendor ID', m.vendor, (v) => m.vendor = v.trim(), hint: 'Up to 4 letters; also the foundry in BDF and PCF'),
         f('Description', m.description, (v) => m.description = v, lines: 2),
       ],
     );

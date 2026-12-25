@@ -93,6 +93,77 @@ for y in range(bm.rows):
 print('FreeType render of H @12px:'); print('\n'.join(rows))
 check(rows == ['#...#'] * 3 + ['#####'] + ['#...#'] * 3, 'pixel-perfect H at native size')
 
+# Bitmap font formats: FreeType must open every one and give the same pixels as the BDF
+def glyph_rows(face, ch):
+    flags = freetype.FT_LOAD_RENDER | freetype.FT_LOAD_TARGET_MONO
+    if face.get_format() == b'Windows FNT':  # by index: FreeType's character lookup stops short here
+        face.load_glyph(ord(ch) - 32 + 1, flags)
+    else:
+        face.load_char(ch, flags)
+    b = face.glyph.bitmap
+    r = [''.join('#' if b.buffer[y * b.pitch + (x >> 3)] & (0x80 >> (x & 7)) else '.' for x in range(b.width)) for y in range(b.rows)]
+    top = face.glyph.bitmap_top
+    while r and '#' not in r[0]: r.pop(0); top -= 1
+    while r and '#' not in r[-1]: r.pop()
+    if not r: return [], 0, 0, face.glyph.advance.x >> 6  # blank: only the advance matters
+    left = min(x.index('#') for x in r if '#' in x)
+    right = max(x.rindex('#') for x in r if '#' in x)
+    return [x[left:right + 1] for x in r], face.glyph.bitmap_left + left, top, face.glyph.advance.x >> 6
+
+latin = [chr(c) for c in list(range(0x21, 0x7f)) + list(range(0xa1, 0x100))]
+def open_at(fn, size):
+    f = freetype.Face(os.path.join(d, fn))
+    # FreeType adds the line gap to the height of .fnt/.fon, so go by ppem
+    f.select_size([s.y_ppem >> 6 for s in f.available_sizes].index(size))
+    return f
+ref = open_at('sample.bdf', 12)
+want = {c: glyph_rows(ref, c) for c in latin if ref.get_char_index(c)}
+check(len(want) > 150, f'BDF has {len(want)} Latin characters')
+for fn in ['sample.pcf', 'sample.fnt', 'sample.fon', 'sample.otb', 'sample-strikes.ttf', 'sample-strikes.otf']:
+    f = open_at(fn, 12)
+    bad = [c for c in want if glyph_rows(f, c) != want[c]]
+    if fn in ('sample.fnt', 'sample.fon'):  # no bearings: ink left of the pen or past the advance is cut
+        bad = [c for c in bad if want[c][1] >= 0 and want[c][1] + len((want[c][0] or [''])[0]) <= want[c][3]]
+    check(not bad, f'{fn}: same pixels and advances as the BDF {bad[:10]}')
+for fn in ['sample-strikes.ttf', 'sample.otb']:
+    f = open_at(fn, 24)
+    rows, _, _, adv = glyph_rows(f, 'H')
+    check(rows == ['##......##'] * 6 + ['#' * 10] * 2 + ['##......##'] * 6 and adv == 2 * want['H'][3], f'{fn}: 24 px strike')
+check(len(freetype.Face(os.path.join(d, 'sample.fon'), 1).available_sizes) == 1, 'FON holds a second size')
+for fn in ['sample.otb', 'sample-strikes.ttf', 'sample-strikes.otf', 'marks.ttf']:
+    TTFont(os.path.join(d, fn)).saveXML(io.StringIO())
+
+# Mark positioning, and the same thing through the exported feature file
+from fontTools.feaLib.builder import addOpenTypeFeatures
+want_marks = [l.split() for l in open(os.path.join(d, 'marks.txt')).read().splitlines()]
+path = os.path.join(d, 'marks.ttf')
+f = TTFont(path); u = f['head'].unitsPerEm // 12
+check(f['OS/2'].usWeightClass == 900 and f['head'].macStyle & 1 and f['name'].getDebugName(16) == 'Knight Marks', 'weight class and typographic family')
+check(f['GDEF'].table.GlyphClassDef.classDefs['uni0301'] == 3, 'GDEF mark class')
+def same_marks(path, label):
+    got = sorted((n, x // u, -y // u) for n, x, y in shape_pos(path, 'a\u0301o\u0302\u0301'))
+    exp = sorted((n, int(x), int(y)) for n, x, y in want_marks)
+    check(got == exp, f'{label}: marks sit where the editor shows them {got}')
+same_marks(path, 'marks.ttf')
+def same_rtl(path, label):
+    exp = open(os.path.join(d, 'rtl.txt')).read().splitlines()
+    got = [' '.join(str(x // u) for _, x, _ in shape_pos(path, t)) for t in ['\u0631\u062f', '\u0623\u062f']]
+    check(got == exp, f'{label}: right-to-left kerning closes the gap between the two letters {got}')
+same_rtl(path, 'marks.ttf')
+for tag in ('GSUB', 'GPOS', 'GDEF', 'kern'):
+    if tag in f: del f[tag]
+addOpenTypeFeatures(f, os.path.join(d, 'marks.fea'))
+fea = os.path.join(d, 'marks-fea.ttf'); f.save(fea)
+same_marks(fea, 'marks.fea')
+same_rtl(fea, 'marks.fea')
+for text in ['fi', 'AV', 'بتب', ':heart:']:
+    check(shape(fea, text) == shape(path, text), f'marks.fea shapes {text} like the built font')
+path = os.path.join(d, 'cursive.ttf'); f = TTFont(path)
+for tag in ('GSUB', 'GPOS'): del f[tag]
+addOpenTypeFeatures(f, os.path.join(d, 'cursive.fea'))
+fea = os.path.join(d, 'cursive-fea.ttf'); f.save(fea)
+check(shape_pos(fea, 'moon lime') == shape_pos(path, 'moon lime'), 'cursive.fea joins like the built font')
+
 # BMFont sanity
 fnt = open(os.path.join(d, 'Knight_Sample.fnt')).read()
 check('char id=65 ' in fnt and 'kerning first=65 second=86 amount=-2' in fnt, 'BMFont chars + kerning')

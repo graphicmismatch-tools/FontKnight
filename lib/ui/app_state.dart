@@ -4,12 +4,13 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../core/batch.dart';
 import '../core/model.dart';
 import '../core/sfnt.dart';
 import '../core/starter.dart';
 import 'file_io.dart';
 
-enum Tool { pencil, eraser, line, rect, rectFill, ellipse, fill, picker, move, entryAnchor, exitAnchor }
+enum Tool { pencil, eraser, line, rect, rectFill, ellipse, fill, picker, move, entryAnchor, exitAnchor, markAnchor }
 
 class _GlyphSnap {
   final String name;
@@ -20,6 +21,7 @@ class _GlyphSnap {
   final bool autoWidth;
   final List<Component> comps;
   final Anchor? entry, exit;
+  final Map<String, Anchor> anchors;
   _GlyphSnap(Glyph g)
     : name = g.name,
       pixels = Uint8List.fromList(g.pixels),
@@ -29,7 +31,8 @@ class _GlyphSnap {
       autoWidth = g.autoWidth,
       comps = g.components.map((c) => Component(c.glyph, c.dx, c.dy)).toList(),
       entry = g.entry?.copy(),
-      exit = g.exit?.copy();
+      exit = g.exit?.copy(),
+      anchors = g.anchors.map((k, a) => MapEntry(k, a.copy()));
   void restore(Glyph g) {
     g.pixels = Uint8List.fromList(pixels);
     g.width = width;
@@ -39,6 +42,7 @@ class _GlyphSnap {
     g.components = comps.map((c) => Component(c.glyph, c.dx, c.dy)).toList();
     g.entry = entry?.copy();
     g.exit = exit?.copy();
+    g.anchors = anchors.map((k, a) => MapEntry(k, a.copy()));
   }
 }
 
@@ -73,6 +77,60 @@ class AppState extends ChangeNotifier {
 
   AppState() : project = createStarterProject() {
     selected = project.glyphForChar(0x41)?.name ?? (project.glyphs.isNotEmpty ? project.glyphs.first.name : null);
+  }
+
+  /// Glyphs ticked in the browser for batch work; empty = just the open glyph.
+  final Set<String> marked = {};
+  List<GlyphClip> clipboard = const [];
+
+  /// Which anchor [Tool.markAnchor] places.
+  String anchorName = 'top';
+
+  /// Set by the home page: switches to a page by index.
+  void Function(int page)? showPage;
+
+  /// What a batch command applies to, in font order.
+  List<Glyph> get targets {
+    if (marked.isEmpty) return [?glyph];
+    return project.glyphs.where((g) => marked.contains(g.name)).toList();
+  }
+
+  void toggleMark(String name) {
+    if (marked.isEmpty && selected != null && selected != name) marked.add(selected!);
+    if (!marked.remove(name)) {
+      marked.add(name);
+      selected = name;
+    }
+    notifyListeners();
+  }
+
+  void markAll(Iterable<String> names) {
+    marked.addAll(names);
+    notifyListeners();
+  }
+
+  void clearMarks() {
+    marked.clear();
+    notifyListeners();
+  }
+
+  /// Open the glyph page with these glyphs selected.
+  void showGlyphs(List<String> names) {
+    if (names.isEmpty) return;
+    marked.clear();
+    if (names.length > 1) marked.addAll(names);
+    selected = names.first;
+    showPage?.call(0);
+    notifyListeners();
+  }
+
+  /// Replace the project as one undoable edit (call [beginProjectEdit] first).
+  void swapProject(Project p) {
+    project = p;
+    marked.clear();
+    if (selected == null || !p.hasGlyph(selected!)) selected = p.glyphs.isEmpty ? null : p.glyphs.first.name;
+    if (onionGlyph != null && !p.hasGlyph(onionGlyph!)) onionGlyph = null;
+    touch();
   }
 
   Glyph? get glyph => selected == null ? null : project.glyph(selected!);
@@ -166,6 +224,7 @@ class AppState extends ChangeNotifier {
       project = Project.fromJsonString(e.projectJson!);
     }
     selected = e.selected != null && project.hasGlyph(e.selected!) ? e.selected : selected;
+    marked.removeWhere((n) => !project.hasGlyph(n));
     if (selected != null && !project.hasGlyph(selected!)) selected = project.glyphs.isNotEmpty ? project.glyphs.first.name : null;
     touch();
   }
@@ -190,6 +249,7 @@ class AppState extends ChangeNotifier {
     filePath = path;
     _undo.clear();
     _redo.clear();
+    marked.clear();
     selected = p.glyphForChar(0x41)?.name ?? (p.glyphs.isNotEmpty ? p.glyphs.first.name : null);
     onionGlyph = null;
     if (dirty) {

@@ -1,103 +1,72 @@
 // Importers: BDF bitmap fonts, sprite-sheet slicing and raster (RGBA) to glyph conversion.
 import 'dart:typed_data';
 
+import 'bitmap_fonts.dart';
+import 'codepages.dart';
 import 'model.dart';
 
 /// Parse a BDF bitmap font into a new project.
 Project importBdf(String text, {String? family}) {
-  final lines = text.split(RegExp(r'\r?\n'));
-  var ascent = 0, descent = 0, fbbH = 0, fbbY = 0;
-  String? familyName;
-  final chars = <_BdfChar>[];
-  _BdfChar? cur;
-  var inBitmap = false;
-  for (final raw in lines) {
+  var fbb = [0, 0, 0, 0];
+  final props = <String, Object>{};
+  final glyphs = <InkGlyph>[];
+  var name = '', encoding = -1, dwidth = 0, bbx = [0, 0, 0, 0];
+  List<String>? rows;
+  List<int> ints(List<String> parts) => [for (final v in parts.skip(1).take(4)) int.parse(v)];
+  for (final raw in text.split(RegExp(r'\r?\n'))) {
     final line = raw.trim();
     if (line.isEmpty) continue;
     final parts = line.split(RegExp(r'\s+'));
-    final kw = parts[0];
-    if (inBitmap) {
-      if (kw == 'ENDCHAR') {
-        inBitmap = false;
-        chars.add(cur!);
-        cur = null;
-      } else {
-        cur!.rows.add(line);
-      }
+    if (rows != null && parts[0] != 'ENDCHAR') {
+      rows.add(line);
       continue;
     }
-    switch (kw) {
+    switch (parts[0]) {
       case 'FONTBOUNDINGBOX':
-        fbbH = int.parse(parts[2]);
-        fbbY = int.parse(parts[4]);
-      case 'FONT_ASCENT':
-        ascent = int.parse(parts[1]);
-      case 'FONT_DESCENT':
-        descent = int.parse(parts[1]);
-      case 'FAMILY_NAME':
-        familyName = line.substring(kw.length).trim().replaceAll('"', '');
+        fbb = ints(parts);
       case 'STARTCHAR':
-        cur = _BdfChar(parts.length > 1 ? parts.sublist(1).join('_') : 'glyph');
+        name = parts.length > 1 ? parts.sublist(1).join('_') : 'glyph';
+        encoding = -1;
+        dwidth = fbb[0];
+        bbx = fbb;
       case 'ENCODING':
-        cur?.encoding = int.parse(parts[1]);
+        encoding = int.parse(parts[1]);
       case 'DWIDTH':
-        cur?.dwidth = int.parse(parts[1]);
+        dwidth = int.parse(parts[1]);
       case 'BBX':
-        cur
-          ?..w = int.parse(parts[1])
-          ..h = int.parse(parts[2])
-          ..xo = int.parse(parts[3])
-          ..yo = int.parse(parts[4]);
+        bbx = ints(parts);
       case 'BITMAP':
-        inBitmap = true;
+        rows = [];
+      case 'ENDCHAR':
+        final [w, h, xo, yo] = bbx;
+        var cp = decodeCodePage(x11CodePage(props), encoding);
+        if (cp == 0 && encoding != 0) cp = -1; // unused in that character set
+        final px = Uint8List(w * h);
+        for (var y = 0; y < h && y < (rows?.length ?? 0); y++) {
+          final hex = rows![y];
+          for (var x = 0; x < w && x ~/ 4 < hex.length; x++) {
+            if (int.parse(hex[x ~/ 4], radix: 16) & (8 >> (x % 4)) != 0) px[y * w + x] = 1;
+          }
+        }
+        glyphs.add(trimInk(InkGlyph(name, [if (cp >= 0) cp], w, h, xo, yo + h, dwidth, px)));
+        rows = null;
+      default:
+        if (glyphs.isEmpty && parts.length > 1) {
+          final v = line.substring(parts[0].length).trim();
+          props[parts[0]] = v.startsWith('"') ? v.replaceAll(RegExp(r'^"|"$'), '').replaceAll('""', '"') : (int.tryParse(v) ?? v);
+        }
     }
   }
-  if (ascent == 0 && descent == 0) {
-    ascent = fbbH + fbbY;
-    descent = -fbbY;
-  }
-  final p = Project();
-  p.meta.family = family ?? familyName ?? 'Imported BDF';
-  p.metrics
-    ..height = (ascent + descent).clamp(1, 255)
-    ..baseline = ascent.clamp(1, 255)
-    ..spacing = 0
-    ..lineGap = 0;
-  final h = p.metrics.height;
-  var capH = 0, xH = 0;
-  for (final c in chars) {
-    if (c.encoding < 0) continue;
-    final width = [c.dwidth, c.xo + c.w, 1].reduce((a, b) => a > b ? a : b);
-    final g = p.newGlyph(name: null, unicodes: [c.encoding], width: width);
-    g.advance = c.dwidth;
-    g.autoWidth = false; // keep the font's own bearings
-    final top = ascent - (c.yo + c.h); // row of first bitmap line
-    for (var r = 0; r < c.rows.length && r < c.h; r++) {
-      final hex = c.rows[r];
-      for (var x = 0; x < c.w; x++) {
-        final byte = x ~/ 8;
-        if (byte * 2 + 2 > hex.length) break;
-        final v = int.parse(hex.substring(byte * 2, byte * 2 + 2), radix: 16);
-        if ((v & (0x80 >> (x % 8))) != 0) g.set(c.xo + x, top + r, h, 1);
-      }
-    }
-    if (c.encoding == 0x48) capH = c.yo + c.h;
-    if (c.encoding == 0x78) xH = c.yo + c.h;
-    p.addGlyph(g);
-  }
-  if (capH > 0) p.metrics.capHeight = capH;
-  if (xH > 0) p.metrics.xHeight = xH;
-  final mGlyph = p.glyphForChar(0x6E) ?? p.glyphForChar(0x4E);
-  if (mGlyph != null) p.metrics.defaultWidth = mGlyph.width;
-  p.reindex();
+  if (glyphs.isEmpty) throw const FormatException('No glyphs in this BDF file.');
+  final asc = props['FONT_ASCENT'], desc = props['FONT_DESCENT'];
+  final p = projectFromInk(
+    family ?? '${props['FAMILY_NAME'] ?? 'Imported BDF'}',
+    asc is int ? asc : fbb[1] + fbb[3],
+    desc is int ? desc : -fbb[3],
+    glyphs,
+  );
+  applyX11Properties(p, props);
   return p;
-}
-
-class _BdfChar {
-  final String name;
-  int encoding = -1, dwidth = 0, w = 0, h = 0, xo = 0, yo = 0;
-  final rows = <String>[];
-  _BdfChar(this.name);
 }
 
 /// An RGBA image in memory.

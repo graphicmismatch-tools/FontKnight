@@ -237,6 +237,17 @@ class _EditorCanvasState extends State<EditorCanvas> with SingleTickerProviderSt
         s.touch();
         _activePointer = null;
         return;
+      case Tool.markAnchor:
+        s.beginGlyphEdit(g);
+        final old = g.anchors[s.anchorName];
+        if (_drawValue == 0 || (old != null && old.x == gx && old.y == gy)) {
+          g.anchors.remove(s.anchorName);
+        } else {
+          g.anchors[s.anchorName] = Anchor(gx, gy);
+        }
+        s.touch();
+        _activePointer = null;
+        return;
       case Tool.pencil:
       case Tool.eraser:
         _plot(s, [
@@ -531,6 +542,7 @@ class _EditorPainter extends CustomPainter {
 
     anchor(g.entry, const Color(0xff2e9e44), 'entry');
     anchor(g.exit, const Color(0xffe0442c), 'exit');
+    g.anchors.forEach((name, a) => anchor(a, const Color(0xff8e5bd6), name));
   }
 
   @override

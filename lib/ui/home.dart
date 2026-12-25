@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_state.dart';
+import 'batch_sheet.dart';
 import 'files_page.dart';
 import 'font_page.dart';
 import 'glyphs_page.dart';
@@ -45,7 +46,10 @@ class _HomePageState extends State<HomePage> {
       onHide: () => AppScope.read(context).writeRecoveryNow(),
       onPause: () => AppScope.read(context).writeRecoveryNow(),
     );
-    WidgetsBinding.instance.addPostFrameCallback((_) => _offerRecovery());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      AppScope.read(context).showPage = (i) => setState(() => _index = i);
+      _offerRecovery();
+    });
     // App-wide, so shortcuts keep working whatever has focus (e.g. after leaving a text box).
     HardwareKeyboard.instance.addHandler(_handleKey);
   }
@@ -190,6 +194,13 @@ class _HomePageState extends State<HomePage> {
         const SingleActivator(LogicalKeyboardKey.keyG): () => tool(Tool.fill),
         const SingleActivator(LogicalKeyboardKey.keyI): () => tool(Tool.picker),
         const SingleActivator(LogicalKeyboardKey.keyM): () => tool(Tool.move),
+        for (final meta in [false, true]) ...{
+          SingleActivator(LogicalKeyboardKey.keyC, control: !meta, meta: meta): () => copyGlyphs(context, s),
+          SingleActivator(LogicalKeyboardKey.keyV, control: !meta, meta: meta): () => pasteGlyphs(context, s),
+          SingleActivator(LogicalKeyboardKey.keyV, control: !meta, meta: meta, shift: true): () => pasteGlyphs(context, s, reference: true),
+          SingleActivator(LogicalKeyboardKey.keyA, control: !meta, meta: meta): () => s.markAll(s.project.glyphs.map((g) => g.name)),
+        },
+        const SingleActivator(LogicalKeyboardKey.escape): s.clearMarks,
         const SingleActivator(LogicalKeyboardKey.bracketLeft): () => stepGlyph(s, -1),
         const SingleActivator(LogicalKeyboardKey.bracketRight): () => stepGlyph(s, 1),
       });
@@ -292,6 +303,9 @@ void showShortcutsSheet(BuildContext context) {
     ('I', 'Pick colour'),
     ('M', 'Move pixels'),
     ('[  ]', 'Previous / next glyph'),
+    ('Ctrl+C  /  Ctrl+V', 'Copy / paste the selected glyphs'),
+    ('Ctrl+Shift+V', 'Paste as reference (follows the original)'),
+    ('Ctrl+A  /  Esc', 'Select all glyphs / clear the selection'),
     ('Ctrl+Z', 'Undo'),
     ('Ctrl+Y  /  Ctrl+Shift+Z', 'Redo'),
     ('Ctrl+S', 'Save'),
@@ -299,6 +313,7 @@ void showShortcutsSheet(BuildContext context) {
     ('?', 'This list'),
   ];
   const gestures = [
+    (Icons.checklist, 'Ctrl/Shift-click, long press', 'Select several glyphs in the list'),
     (Icons.mouse, 'Right-click', 'Erase while any drawing tool is active'),
     (Icons.zoom_in, 'Ctrl + scroll wheel', 'Zoom the editor'),
     (Icons.swipe, 'Two fingers', 'Cancel the current stroke and pan'),

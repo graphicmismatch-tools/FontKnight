@@ -7,7 +7,9 @@ import '../core/model.dart';
 import '../core/presets.dart';
 import 'app_state.dart';
 import 'glyph_ref_field.dart';
+import 'marks_tab.dart';
 import 'pixel_paint.dart';
+import 'spacing_card.dart';
 import 'widgets.dart';
 
 const ligatureFeatures = {
@@ -39,19 +41,23 @@ class TypographyPage extends StatelessWidget {
   const TypographyPage({super.key});
   @override
   Widget build(BuildContext context) {
-    return const DefaultTabController(
-      length: 4,
+    final narrow = MediaQuery.sizeOf(context).width < 500;
+    return DefaultTabController(
+      length: 5,
       child: Column(
         children: [
           TabBar(
-            tabs: [
+            isScrollable: narrow,
+            tabAlignment: narrow ? TabAlignment.start : null,
+            tabs: const [
               Tab(icon: Icon(Icons.compare_arrows), text: 'Kerning'),
               Tab(icon: Icon(Icons.link), text: 'Ligatures'),
               Tab(icon: Icon(Icons.swap_horiz), text: 'Alternates'),
               Tab(icon: Icon(Icons.gesture), text: 'Contextual'),
+              Tab(icon: Icon(Icons.my_location), text: 'Marks'),
             ],
           ),
-          Expanded(child: TabBarView(children: [KerningTab(), LigaturesTab(), AlternatesTab(), ContextualTab()])),
+          const Expanded(child: TabBarView(children: [KerningTab(), LigaturesTab(), AlternatesTab(), ContextualTab(), MarksTab()])),
         ],
       ),
     );
@@ -110,6 +116,7 @@ class _KerningTabState extends State<KerningTab> {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        const SpacingCard(),
         SectionCard(
           title: 'Add kerning pair',
           subtitle:
@@ -449,10 +456,14 @@ class _LigaturesTabState extends State<LigaturesTab> {
                 GlyphRefField(controller: _seq, label: 'Sequence', hint: 'fi  or  ->  or  :key:', kind: RefKind.sequence, width: 180),
                 const Icon(Icons.arrow_forward),
                 GlyphRefField(controller: _target, label: 'Glyph (optional)', hint: 'new glyph', kind: RefKind.glyph, width: 180),
-                DropdownButton<String>(
-                  value: _feature,
-                  items: [for (final e in ligatureFeatures.entries) DropdownMenuItem(value: e.key, child: Text('${e.key} — ${e.value}'))],
-                  onChanged: (v) => setState(() => _feature = v!),
+                SizedBox(
+                  width: 330,
+                  child: DropdownButton<String>(
+                    isExpanded: true,
+                    value: _feature,
+                    items: [for (final e in ligatureFeatures.entries) DropdownMenuItem(value: e.key, child: Text('${e.key} — ${e.value}'))],
+                    onChanged: (v) => setState(() => _feature = v!),
+                  ),
                 ),
                 FilledButton.icon(onPressed: () => _add(s), icon: const Icon(Icons.add), label: const Text('Add ligature')),
               ],
@@ -548,12 +559,16 @@ class _AlternatesTabState extends State<AlternatesTab> {
                 GlyphRefField(controller: _from, label: 'Glyph', hint: 'a', kind: RefKind.glyph, width: 150),
                 const Icon(Icons.arrow_forward),
                 GlyphRefField(controller: _to, label: 'Alternate (optional)', hint: 'new copy', kind: RefKind.glyph, width: 160),
-                DropdownButton<String>(
-                  value: _feature,
-                  items: [
-                    for (final e in substitutionFeatures.entries) DropdownMenuItem(value: e.key, child: Text('${e.key} — ${e.value}')),
-                  ],
-                  onChanged: (v) => setState(() => _feature = v!),
+                SizedBox(
+                  width: 330,
+                  child: DropdownButton<String>(
+                    isExpanded: true,
+                    value: _feature,
+                    items: [
+                      for (final e in substitutionFeatures.entries) DropdownMenuItem(value: e.key, child: Text('${e.key} — ${e.value}')),
+                    ],
+                    onChanged: (v) => setState(() => _feature = v!),
+                  ),
                 ),
                 FilledButton.icon(
                   icon: const Icon(Icons.add),
@@ -688,10 +703,14 @@ class _ContextualTabState extends State<ContextualTab> {
                 GlyphRefField(controller: _after, label: 'Before (optional)', hint: 'o', kind: RefKind.list, width: 150),
                 const Icon(Icons.arrow_forward),
                 GlyphRefField(controller: _rep, label: 'Becomes', hint: '.high or glyph', kind: RefKind.replacement, width: 150),
-                DropdownButton<String>(
-                  value: _feature,
-                  items: [for (final e in contextFeatures.entries) DropdownMenuItem(value: e.key, child: Text('${e.key} — ${e.value}'))],
-                  onChanged: (v) => setState(() => _feature = v!),
+                SizedBox(
+                  width: 330,
+                  child: DropdownButton<String>(
+                    isExpanded: true,
+                    value: _feature,
+                    items: [for (final e in contextFeatures.entries) DropdownMenuItem(value: e.key, child: Text('${e.key} — ${e.value}'))],
+                    onChanged: (v) => setState(() => _feature = v!),
+                  ),
                 ),
                 FilledButton.icon(
                   icon: const Icon(Icons.add),

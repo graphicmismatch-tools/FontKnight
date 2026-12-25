@@ -6,12 +6,16 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/bitmap_export.dart';
+import '../core/bitmap_fonts.dart';
+import '../core/check.dart';
+import '../core/fea.dart';
 import '../core/importers.dart';
 import '../core/model.dart';
 import '../core/presets.dart';
 import '../core/sfnt.dart';
 import '../core/starter.dart';
 import 'app_state.dart';
+import 'check_card.dart';
 import 'file_io.dart';
 import 'widgets.dart';
 
@@ -50,18 +54,16 @@ Future<void> saveProject(BuildContext context, AppState s, {bool saveAs = false}
 
 Future<void> openProject(BuildContext context, AppState s) async {
   if (s.dirty && !await confirm(context, 'Discard unsaved changes?', 'The current project has unsaved changes.', ok: 'Open anyway')) return;
-  final f = await FileIO.openWithPath(extensions: ['fontknight', 'json', 'bdf']);
+  final f = await FileIO.openWithPath(extensions: ['fontknight', 'json', ...bitmapFontExtensions]);
   if (f == null || !context.mounted) return;
   try {
     final (name, bytes, path) = f;
-    final text = utf8.decode(bytes, allowMalformed: true);
-    final isBdf = name.toLowerCase().endsWith('.bdf');
-    final p = isBdf ? importBdf(text) : Project.fromJsonString(text);
-    // remember where it came from so Ctrl+S overwrites it (never overwrite a .bdf with JSON)
-    s.replaceProject(p, path: isBdf ? null : path);
+    final p = joinSizes(loadFontFile(name, bytes));
+    // remember where a project came from so Ctrl+S overwrites it (never a font file with JSON)
+    s.replaceProject(p, path: RegExp(r'\.(fontknight|json)$', caseSensitive: false).hasMatch(name) ? path : null);
     if (context.mounted) toast(context, 'Opened $name (${p.glyphs.length} glyphs)');
   } catch (e) {
-    if (context.mounted) toast(context, 'Could not open: $e', error: true);
+    if (context.mounted) toast(context, 'Could not open: ${errorText(e)}', error: true);
   }
 }
 
@@ -173,13 +175,15 @@ class _FilesPageState extends State<FilesPage> {
   BmFormat _bmFormat = BmFormat.text;
   bool _whiteInk = true;
   bool _busy = false;
+  bool _embed = false;
+  FonCharset _charset = FonCharset.windows1252;
 
   Future<void> _run(Future<void> Function() f) async {
     setState(() => _busy = true);
     try {
       await f();
     } catch (e) {
-      if (mounted) toast(context, 'Failed: $e', error: true);
+      if (mounted) toast(context, 'Failed: ${errorText(e)}', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -193,6 +197,38 @@ class _FilesPageState extends State<FilesPage> {
   Future<void> _saveMany(String zip, ExportBundle b) async {
     final where = await FileIO.saveMany(zip, b.files);
     if (where != null && mounted) toast(context, ['Exported ${b.files.length} files to $where', ...b.notes].join('\n'));
+  }
+
+  /// BDF and PCF hold one size each: one file, or one per size when there are several.
+  Future<void> _savePerSize(Project p, String ext, String mime, Uint8List Function(Project) build) {
+    final base = fileBase(p);
+    if (p.strikes.isEmpty) return _saveOne('$base.$ext', build(p), mime);
+    return _saveMany(
+      '${base}_$ext.zip',
+      ExportBundle({
+        for (final x in [p, ...p.strikes])
+          '$base-${x.metrics.height}.$ext': build(identical(x, p) ? x : (x.clone()..meta.fromJson(p.meta.toJson()))),
+      }),
+    );
+  }
+
+  Future<void> _merge(AppState s) async {
+    final f = await FileIO.open(extensions: ['fontknight', 'json', ...bitmapFontExtensions]);
+    if (f == null) return;
+    final sizes = loadFontFile(f.$1, f.$2);
+    final h = s.project.metrics.height;
+    final other = sizes.firstWhere((x) => x.metrics.height == h, orElse: () => sizes.first);
+    s.beginProjectEdit();
+    final added = mergeFont(s.project, other);
+    s.touch();
+    if (!mounted) return;
+    final now = s.project.metrics.height;
+    toast(
+      context,
+      added.isEmpty
+          ? 'Nothing to add: every glyph in ${f.$1} is already drawn here'
+          : 'Added ${added.length} glyphs from ${f.$1}${now == h ? '' : '. Line height is now $now px'}',
+    );
   }
 
   @override
@@ -220,24 +256,40 @@ class _FilesPageState extends State<FilesPage> {
           'Universal. Kerning (GPOS + kern), ligatures & alternates (GSUB), colour (COLR/CPAL).',
           () {
             _run(() async {
-              final f = buildFont(p);
+              final f = buildFont(p, FontBuildOptions(includeBitmaps: _embed));
               await _saveOne('$base.ttf', f.bytes, 'font/ttf', f.warnings);
             });
           },
         ),
         action(Icons.font_download_outlined, 'OpenType CFF font (.otf)', 'PostScript outlines; same OpenType features as the TTF.', () {
           _run(() async {
-            final f = buildFont(p, FontBuildOptions(format: OutlineFormat.cff));
+            final f = buildFont(p, FontBuildOptions(format: OutlineFormat.cff, includeBitmaps: _embed));
             await _saveOne('$base.otf', f.bytes, 'font/otf', f.warnings);
           });
         }),
         action(Icons.public, 'Web font (.woff)', 'Compressed TTF for websites and HTML5 games.', () {
           _run(() async => _saveOne('$base.woff', buildWoff(buildFont(p)), 'font/woff'));
         }),
+        SwitchListTile(
+          secondary: const Icon(Icons.grid_on),
+          title: const Text('Embed bitmaps in TTF and OTF'),
+          subtitle: Text(
+            'Adds the exact pixels for ${(([p, ...p.strikes].map((x) => x.metrics.height).toSet().toList()..sort()).map((h) => '$h px').join(', '))} '
+            '(EBDT/EBLC), for Windows and FreeType programs. Game engines ignore them.',
+          ),
+          value: _embed,
+          onChanged: (v) => setState(() => _embed = v),
+        ),
+        action(
+          Icons.code,
+          'Feature file (.fea)',
+          'Kerning, ligatures, alternates, joins and mark positions as text for FontForge, Glyphs or fontmake.',
+          () => _run(() => _saveOne('$base.fea', Uint8List.fromList(utf8.encode(buildFea(p))), 'text/plain')),
+        ),
         const Divider(),
         Text('Bitmap exports', style: Theme.of(context).textTheme.titleSmall),
         Text(
-          'Scale and ink colour apply to the BMFont and sprite sheet exports below; the format menu picks the BMFont flavour. BDF is always 1:1.',
+          'Scale and ink colour apply to the BMFont and sprite sheet exports below; the format menu picks the BMFont flavour. The other formats are always 1:1.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
         const SizedBox(height: 4),
@@ -292,9 +344,48 @@ class _FilesPageState extends State<FilesPage> {
             _run(() => _saveMany('${base}_sheet.zip', buildSpriteSheet(p, SheetOptions(scale: _scale, inkColor: ink))));
           },
         ),
-        action(Icons.text_snippet, 'BDF bitmap font (.bdf)', 'X11 / embedded / microcontrollers (u8g2, LVGL font converters).', () {
-          _run(() => _saveOne('$base.bdf', Uint8List.fromList(utf8.encode(buildBdf(p))), 'application/x-font-bdf'));
-        }),
+        action(
+          Icons.text_snippet,
+          'BDF bitmap font (.bdf)',
+          'X11 / embedded / microcontrollers (u8g2, LVGL font converters).',
+          () => _run(() => _savePerSize(p, 'bdf', 'application/x-font-bdf', (x) => Uint8List.fromList(utf8.encode(buildBdf(x))))),
+        ),
+        action(
+          Icons.memory,
+          'PCF bitmap font (.pcf)',
+          'Compiled BDF for X11, SDL_ttf, pygame and other FreeType programs.',
+          () => _run(() => _savePerSize(p, 'pcf', 'application/x-font-pcf', buildPcf)),
+        ),
+        action(
+          Icons.terminal,
+          'OpenType bitmap font (.otb)',
+          'All sizes in one file, no outlines. For Linux terminals and desktops (Pango dropped BDF and PCF).',
+          () => _run(() async {
+            final f = buildFont(p, FontBuildOptions(bitmapOnly: true));
+            await _saveOne('$base.otb', f.bytes, 'font/otf', f.warnings);
+          }),
+        ),
+        action(
+          Icons.window,
+          'Windows bitmap font (.fon)',
+          'All sizes in one file, one Windows or DOS character set. For Windows consoles, PuTTY, old games and DOS tools.',
+          () => _run(() async {
+            final notes = <String>[];
+            await _saveOne('$base.fon', buildFon([p, ...p.strikes], charset: _charset, warnings: notes), 'application/octet-stream', notes);
+          }),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(left: 56),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: DropdownButton<FonCharset>(
+              isExpanded: true,
+              value: _charset,
+              items: [for (final c in FonCharset.values) DropdownMenuItem(value: c, child: Text(c.label))],
+              onChanged: (v) => setState(() => _charset = v!),
+            ),
+          ),
+        ),
       ],
     );
 
@@ -316,14 +407,29 @@ class _FilesPageState extends State<FilesPage> {
         ),
         action(
           Icons.description,
-          'BDF bitmap font',
-          'Opens a .bdf file as a new project.',
+          'Bitmap font (BDF, PCF, FNT, FON, OTB, TTF)',
+          'Opens it as a new project with every pixel size it holds. TTF and OTF need embedded bitmaps.',
           () => _run(() async {
-            final f = await FileIO.open(extensions: ['bdf']);
+            if (s.dirty &&
+                !await confirm(context, 'Discard unsaved changes?', 'The current project has unsaved changes.', ok: 'Import anyway')) {
+              return;
+            }
+            final f = await FileIO.open(extensions: bitmapFontExtensions);
             if (f == null) return;
-            s.replaceProject(importBdf(utf8.decode(f.$2, allowMalformed: true)));
-            if (mounted) toast(this.context, 'Imported ${s.project.glyphs.length} glyphs');
+            s.replaceProject(joinSizes(loadFontFile(f.$1, f.$2)));
+            if (mounted) {
+              toast(
+                this.context,
+                'Imported ${s.project.glyphs.length} glyphs${s.project.strikes.isEmpty ? '' : ' in ${s.project.strikes.length + 1} sizes'}',
+              );
+            }
           }),
+        ),
+        action(
+          Icons.merge,
+          'Merge another font',
+          'Adds the glyphs this font lacks, with their kerning and ligatures. Your drawings stay.',
+          () => _run(() => _merge(s)),
         ),
       ],
     );
@@ -376,13 +482,13 @@ class _FilesPageState extends State<FilesPage> {
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(child: Column(children: [project, imports])),
+                      Expanded(child: Column(children: [project, const CheckCard(), imports])),
                       const SizedBox(width: 16),
                       Expanded(child: export),
                     ],
                   ),
                 )
-              : ListView(padding: const EdgeInsets.all(12), children: [project, export, imports]),
+              : ListView(padding: const EdgeInsets.all(12), children: [project, const CheckCard(), export, imports]),
         ),
         if (_busy)
           const Positioned.fill(

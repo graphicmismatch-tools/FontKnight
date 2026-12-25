@@ -129,7 +129,39 @@ ShapedLine shapeLine(Project p, String text, ShapeOptions o) {
     }
   }
 
-  // 6. visual order + positioning: kerning, then cursive attachment overrides
+  // 6. marks with an anchor that fits the letter (or mark) before them ride on that letter
+  if (seq.any((g) => g != null && g.anchors.isNotEmpty)) {
+    final kept = <Glyph?>[];
+    final out = <List<(Glyph, int, int)>>[];
+    for (final g in seq) {
+      if (g != null && p.isMark(g) && kept.isNotEmpty && kept.last != null) {
+        final stack = [(kept.last!, 0, 0), ...out.last];
+        (Glyph, int, int)? hit;
+        // the mark just before wins (mkmk), then the letter itself
+        for (final (host, hx, hy) in {stack.last, stack.first}) {
+          for (final e in g.anchors.entries.where((e) => e.key.startsWith('_'))) {
+            final a = host.anchors[e.key.substring(1)];
+            if (hit == null && a != null) {
+              hit = (g, hx + a.x + host.xOffset - e.value.x - g.xOffset, hy + a.y - e.value.y);
+            }
+          }
+        }
+        if (hit != null) {
+          out.last.add(hit);
+          continue;
+        }
+      }
+      kept.add(g);
+      out.add([]);
+    }
+    seq = kept;
+    return _place(p, o, seq, out, rtl);
+  }
+  return _place(p, o, seq, null, rtl);
+}
+
+ShapedLine _place(Project p, ShapeOptions o, List<Glyph?> seq, List<List<(Glyph, int, int)>>? riders, bool rtl) {
+  // 7. visual order + positioning: kerning, then cursive attachment overrides
   final visual = rtl ? seq.reversed.toList() : seq;
   final placed = <PositionedGlyph>[];
   var x = 0;
@@ -137,8 +169,10 @@ ShapedLine shapeLine(Project p, String text, ShapeOptions o) {
   Glyph? prev;
   final curs = o.features.contains('curs');
   final fallback = p.glyphForChar(0x3F) ?? (p.glyphs.isNotEmpty ? p.glyphs.first : null);
-  for (final g0 in visual) {
-    final g = g0 ?? fallback;
+  final order = riders == null ? null : (rtl ? riders.reversed.toList() : riders);
+  final marks = <PositionedGlyph>[];
+  for (var i = 0; i < visual.length; i++) {
+    final g = visual[i] ?? fallback;
     if (g == null) continue;
     // in RTL the visually previous glyph is the logically following one
     final from = rtl ? g : prev, to = rtl ? prev : g;
@@ -153,12 +187,18 @@ ShapedLine shapeLine(Project p, String text, ShapeOptions o) {
         y = placed.last.y + en.y - ex.y;
       }
     } else {
-      if (o.kerning && prev != null) x += p.kernValue(prev.name, g.name);
+      if (o.kerning && prev != null)
+        x += rtl ? p.kernValue(g.name, prev.name) : p.kernValue(prev.name, g.name); // pairs are in reading order
       y = 0;
     }
     placed.add(PositionedGlyph(g, x, y));
+    if (order != null) {
+      for (final (mark, dx, dy) in order[i]) {
+        marks.add(PositionedGlyph(mark, x + dx, y + dy));
+      }
+    }
     x += p.advanceOf(g);
     prev = g;
   }
-  return ShapedLine(placed, x, rtl);
+  return ShapedLine([...placed, ...marks], x, rtl);
 }

@@ -1,12 +1,13 @@
-import 'dart:typed_data';
-
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/batch.dart';
 import '../core/model.dart';
 import '../core/presets.dart';
 import '../core/unicode_data.dart';
 import 'app_state.dart';
+import 'batch_sheet.dart';
 import 'editor_canvas.dart';
 import 'pixel_paint.dart';
 import 'widgets.dart';
@@ -63,6 +64,18 @@ class _GlyphBrowserState extends State<GlyphBrowser> {
   String _block = 'all';
   bool _onlyEmpty = false;
 
+  void _tap(AppState s, List<Glyph> shown, Glyph g) {
+    final kb = HardwareKeyboard.instance;
+    if (kb.isShiftPressed) {
+      final a = shown.indexWhere((x) => x.name == s.selected), b = shown.indexOf(g);
+      s.markAll([for (var i = a < 0 || a > b ? b : a; i <= (a > b ? a : b); i++) shown[i].name]);
+    } else if (kb.isControlPressed || kb.isMetaPressed || s.marked.isNotEmpty) {
+      s.toggleMark(g.name);
+    } else {
+      s.select(g.name);
+    }
+  }
+
   List<Glyph> _visible(AppState s) {
     final p = s.project;
     Iterable<Glyph> gs = p.glyphs;
@@ -98,13 +111,15 @@ class _GlyphBrowserState extends State<GlyphBrowser> {
     final blocks = s.project.presets.map(blockById).whereType<CharBlock>().toList();
 
     Widget tile(Glyph g) {
-      final selected = g.name == s.selected;
+      final marked = s.marked.contains(g.name);
+      final selected = marked || (s.marked.isEmpty && g.name == s.selected);
       final empty = s.project.isEmpty(g);
       return Tooltip(
         message: '${g.name}${g.unicodes.isEmpty ? '' : '  ${g.unicodes.map(cpLabel).join(' ')}'}',
         waitDuration: const Duration(milliseconds: 600),
         child: InkWell(
-          onTap: () => s.select(g.name),
+          onTap: () => _tap(s, glyphs, g),
+          onLongPress: () => s.toggleMark(g.name),
           borderRadius: BorderRadius.circular(6),
           child: Container(
             decoration: BoxDecoration(
@@ -127,11 +142,19 @@ class _GlyphBrowserState extends State<GlyphBrowser> {
                         )
                       : GlyphThumb(project: s.project, glyph: g, revision: s.revision, ink: scheme.onSurface),
                 ),
-                Text(
-                  g.unicodes.isEmpty ? g.name : glyphCaption(g.unicodes.first),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (marked) Icon(Icons.check, size: 12, color: scheme.primary),
+                    Flexible(
+                      child: Text(
+                        g.unicodes.isEmpty ? g.name : glyphCaption(g.unicodes.first),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 10, color: scheme.onSurfaceVariant),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -186,7 +209,25 @@ class _GlyphBrowserState extends State<GlyphBrowser> {
     if (widget.horizontal) {
       return Row(
         children: [
-          IconButton(tooltip: 'Add glyph', icon: const Icon(Icons.add_box_outlined), onPressed: () => addGlyphDialog(context, s)),
+          if (s.marked.isEmpty)
+            IconButton(tooltip: 'Add glyph', icon: const Icon(Icons.add_box_outlined), onPressed: () => addGlyphDialog(context, s))
+          else
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: 'Edit ${s.marked.length} selected glyphs',
+                  icon: Badge(label: Text('${s.marked.length}'), child: const Icon(Icons.checklist)),
+                  onPressed: () => showBatchSheet(context, s),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Clear selection',
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: s.clearMarks,
+                ),
+              ],
+            ),
           Expanded(
             child: ListView.builder(
               scrollDirection: Axis.horizontal,
@@ -207,7 +248,31 @@ class _GlyphBrowserState extends State<GlyphBrowser> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Row(
-            children: [Text('${glyphs.length} of ${s.project.glyphs.length} glyphs', style: Theme.of(context).textTheme.bodySmall)],
+            children: [
+              Expanded(
+                child: Text(
+                  s.marked.isEmpty ? '${glyphs.length} of ${s.project.glyphs.length} glyphs' : '${s.marked.length} selected',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                iconSize: 20,
+                tooltip: 'Select every glyph shown (Ctrl-click or long-press a glyph to pick some)',
+                icon: const Icon(Icons.select_all),
+                onPressed: () => s.markAll(glyphs.map((g) => g.name)),
+              ),
+              if (s.marked.isNotEmpty) ...[
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  iconSize: 20,
+                  tooltip: 'Clear selection (Esc)',
+                  icon: const Icon(Icons.deselect),
+                  onPressed: s.clearMarks,
+                ),
+                TextButton(onPressed: () => showBatchSheet(context, s), child: const Text('Edit all')),
+              ],
+            ],
           ),
         ),
         Expanded(
@@ -394,7 +459,6 @@ class EditorToolbar extends StatelessWidget {
     final s = AppScope.of(context);
     final scheme = Theme.of(context).colorScheme;
     final g = s.glyph;
-    final h = s.project.metrics.height;
     final compact = IconButton.styleFrom(
       minimumSize: const Size(36, 36),
       padding: const EdgeInsets.all(6),
@@ -422,21 +486,6 @@ class EditorToolbar extends StatelessWidget {
         s.touch(markDirty: false);
       },
     );
-
-    // Run a bitmap operation with free columns around the glyph, then re-frame it, so
-    // shifting, emboldening or slanting never clips at the glyph's edges.
-    void op(Uint8List Function(Uint8List px, int w, int h) f) {
-      if (g == null) return;
-      s.beginGlyphEdit(g);
-      final pad = h + 2;
-      final w = g.width + 2 * pad;
-      final buf = Uint8List(w * h);
-      for (var y = 0; y < h; y++) {
-        buf.setRange(y * w + pad, y * w + pad + g.width, g.pixels, y * g.width);
-      }
-      s.project.commitFrame(g, f(buf, w, h), w, -pad);
-      s.touch();
-    }
 
     List<Widget> buildTools() => [
       toolBtn(Tool.pencil, Icons.edit, 'Pencil (B) — right-click erases'),
@@ -500,114 +549,39 @@ class EditorToolbar extends StatelessWidget {
           s.touch(markDirty: false);
         },
       ),
-      PopupMenuButton<String>(
-        tooltip: 'Transform',
+      PopupMenuButton<Object>(
+        tooltip: 'Transform, copy, paste',
         icon: const Icon(Icons.transform),
         onSelected: (v) {
+          if (g == null) return;
           switch (v) {
-            case 'left':
-              op((px, w, h) => BitmapOps.shift(px, w, h, -1, 0));
-            case 'right':
-              op((px, w, h) => BitmapOps.shift(px, w, h, 1, 0));
-            case 'up':
-              op((px, w, h) => BitmapOps.shift(px, w, h, 0, -1));
-            case 'down':
-              op((px, w, h) => BitmapOps.shift(px, w, h, 0, 1));
-            case 'flipH':
-              op(BitmapOps.flipH);
-            case 'flipV':
-              op(BitmapOps.flipV);
-            case 'bold':
-              op(BitmapOps.bold);
-            case 'slant':
-              op(
-                (px, w, h) =>
-                    BitmapOps.slant(px, w, h, s.project.metrics.baseline, s.project.metrics.slant > 0 ? s.project.metrics.slant : 3),
-              );
-            case 'unslant':
-              op(
-                (px, w, h) => BitmapOps.slant(
-                  px,
-                  w,
-                  h,
-                  s.project.metrics.baseline,
-                  s.project.metrics.slant > 0 ? s.project.metrics.slant : 3,
-                  reverse: true,
-                ),
-              );
-            case 'outline':
-              op((px, w, h) => BitmapOps.outline(px, w, h, s.color));
-            case 'clear':
-              op((px, w, h) => Uint8List(w * h));
+            case final PixelTransform t:
+              runTransform(context, s, [g], t);
+            case 'copy':
+              copyGlyphs(context, s);
+            case 'paste':
+              pasteGlyphs(context, s);
+            case 'link':
+              pasteGlyphs(context, s, reference: true);
           }
         },
-        itemBuilder: (_) => const [
-          PopupMenuItem(
-            value: 'left',
-            child: ListTile(leading: Icon(Icons.west), title: Text('Shift left'), dense: true, contentPadding: EdgeInsets.zero),
-          ),
-          PopupMenuItem(
-            value: 'right',
-            child: ListTile(leading: Icon(Icons.east), title: Text('Shift right'), dense: true, contentPadding: EdgeInsets.zero),
-          ),
-          PopupMenuItem(
-            value: 'up',
-            child: ListTile(leading: Icon(Icons.north), title: Text('Shift up'), dense: true, contentPadding: EdgeInsets.zero),
-          ),
-          PopupMenuItem(
-            value: 'down',
-            child: ListTile(leading: Icon(Icons.south), title: Text('Shift down'), dense: true, contentPadding: EdgeInsets.zero),
-          ),
-          PopupMenuDivider(),
-          PopupMenuItem(
-            value: 'flipH',
-            child: ListTile(
-              leading: Icon(Icons.swap_horiz),
-              title: Text('Flip horizontally'),
-              dense: true,
-              contentPadding: EdgeInsets.zero,
+        itemBuilder: (_) => [
+          for (final (v, icon, label) in const [
+            ('copy', Icons.copy, 'Copy glyph (Ctrl+C)'),
+            ('paste', Icons.content_paste, 'Paste (Ctrl+V)'),
+            ('link', Icons.link, 'Paste as reference'),
+          ])
+            PopupMenuItem(
+              value: v,
+              enabled: v == 'copy' || s.clipboard.isNotEmpty,
+              child: ListTile(leading: Icon(icon), title: Text(label), dense: true, contentPadding: EdgeInsets.zero),
             ),
-          ),
-          PopupMenuItem(
-            value: 'flipV',
-            child: ListTile(leading: Icon(Icons.swap_vert), title: Text('Flip vertically'), dense: true, contentPadding: EdgeInsets.zero),
-          ),
-          PopupMenuItem(
-            value: 'bold',
-            child: ListTile(
-              leading: Icon(Icons.format_bold),
-              title: Text('Embolden (+1 px)'),
-              dense: true,
-              contentPadding: EdgeInsets.zero,
+          const PopupMenuDivider(),
+          for (final (t, icon, label) in transformMenu)
+            PopupMenuItem(
+              value: t,
+              child: ListTile(leading: Icon(icon), title: Text(label), dense: true, contentPadding: EdgeInsets.zero),
             ),
-          ),
-          PopupMenuItem(
-            value: 'slant',
-            child: ListTile(
-              leading: Icon(Icons.format_italic),
-              title: Text('Slant (italicize)'),
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-            ),
-          ),
-          PopupMenuItem(
-            value: 'unslant',
-            child: ListTile(leading: Icon(Icons.format_clear), title: Text('Un-slant'), dense: true, contentPadding: EdgeInsets.zero),
-          ),
-          PopupMenuItem(
-            value: 'outline',
-            child: ListTile(
-              leading: Icon(Icons.border_outer),
-              title: Text('Add outline in current colour'),
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-            ),
-          ),
-          PopupMenuDivider(),
-          PopupMenuItem(
-            value: 'clear',
-            child: ListTile(leading: Icon(Icons.delete_sweep), title: Text('Clear glyph'), dense: true, contentPadding: EdgeInsets.zero),
-          ),
         ],
       ),
       PopupMenuButton<String>(
@@ -930,6 +904,76 @@ class GlyphProperties extends StatelessWidget {
           ],
         ),
         const Divider(height: 24),
+        Text('Mark anchors', style: t.titleSmall),
+        const SizedBox(height: 4),
+        Text(
+          p.isMark(g)
+              ? 'This is a combining mark. Its "_top" anchor lands on the letter\'s "top" anchor; its own "top" carries a second mark.'
+              : 'Where accents and vowel signs attach. A mark with a "_top" anchor lands on this letter\'s "top" anchor.',
+          style: t.bodySmall,
+        ),
+        for (final e in g.anchors.entries)
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(e.key),
+            subtitle: Text(_anchorPlace(e.value, p.metrics.baseline)),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: 'Move: then tap a pixel in the editor',
+                  isSelected: s.tool == Tool.markAnchor && s.anchorName == e.key,
+                  icon: const Icon(Icons.my_location),
+                  onPressed: () => _placeAnchor(context, s, e.key),
+                ),
+                IconButton(
+                  tooltip: 'Remove',
+                  icon: const Icon(Icons.close),
+                  onPressed: () {
+                    s.beginGlyphEdit(g);
+                    g.anchors.remove(e.key);
+                    s.touch();
+                  },
+                ),
+              ],
+            ),
+          ),
+        Wrap(
+          spacing: 8,
+          children: [
+            TextButton.icon(
+              icon: const Icon(Icons.auto_fix_high, size: 18),
+              label: const Text('Place automatically'),
+              onPressed: () {
+                s.beginGlyphEdit(g);
+                final n = autoAnchors(p, [g]);
+                s.touch();
+                if (n == 0) toast(context, 'Works for drawn letters and combining marks that lack an anchor');
+              },
+            ),
+            TextButton.icon(
+              icon: const Icon(Icons.add_location_alt_outlined, size: 18),
+              label: const Text('Add anchor'),
+              onPressed: () async {
+                final r = await promptText(
+                  context,
+                  'Anchor name',
+                  initial: p.isMark(g) ? '_top' : 'top',
+                  hint: 'top, bottom … (start with _ on a mark)',
+                );
+                final n = r?.trim() ?? '';
+                if (!context.mounted || r == null) return;
+                if (!RegExp(r'^_?[A-Za-z][A-Za-z0-9]*$').hasMatch(n)) {
+                  toast(context, 'Use letters and digits, with _ in front for a mark', error: true);
+                  return;
+                }
+                _placeAnchor(context, s, n);
+              },
+            ),
+          ],
+        ),
+        const Divider(height: 24),
         Text('Onion skin / reference', style: t.titleSmall),
         const SizedBox(height: 6),
         _GlyphPickerField(
@@ -1089,6 +1133,7 @@ class GlyphProperties extends StatelessWidget {
                 d.components = g.components.map((c) => Component(c.glyph, c.dx, c.dy)).toList();
                 d.entry = g.entry?.copy();
                 d.exit = g.exit?.copy();
+                d.anchors = g.anchors.map((k, a) => MapEntry(k, a.copy()));
                 p.addGlyph(d);
                 s.selected = d.name;
                 s.touch();
@@ -1138,6 +1183,20 @@ class GlyphProperties extends StatelessWidget {
       ],
     );
   }
+}
+
+String _anchorPlace(Anchor a, int baseline) {
+  final up = baseline - 1 - a.y;
+  return 'column ${a.x}, ${up == 0 ? 'on the baseline' : '${up.abs()} ${up > 0 ? 'above' : 'below'} baseline'}';
+}
+
+/// Arm the anchor tool; the next tap in the editor places anchor [name].
+void _placeAnchor(BuildContext context, AppState s, String name) {
+  s
+    ..anchorName = name
+    ..tool = Tool.markAnchor
+    ..touch(markDirty: false);
+  toast(context, 'Tap a pixel in the editor to place "$name". Pick a drawing tool when done.');
 }
 
 class _GlyphPickerField extends StatelessWidget {
