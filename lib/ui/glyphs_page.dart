@@ -9,6 +9,7 @@ import '../core/unicode_data.dart';
 import 'app_state.dart';
 import 'batch_sheet.dart';
 import 'editor_canvas.dart';
+import 'help_page.dart';
 import 'pixel_paint.dart';
 import 'widgets.dart';
 
@@ -601,6 +602,9 @@ class EditorToolbar extends StatelessWidget {
               s.cellSize = (s.cellSize / 1.25).clamp(6, 96);
             case 'fit':
               s.autoZoom = true;
+            case 'help':
+              openHelp(context, term: 'baseline');
+              return;
           }
           s.touch(markDirty: false);
         },
@@ -617,6 +621,11 @@ class EditorToolbar extends StatelessWidget {
             child: ListTile(leading: Icon(Icons.zoom_out), title: Text('Zoom out'), dense: true),
           ),
           CheckedPopupMenuItem(value: 'fit', checked: s.autoZoom, child: const Text('Fit to window')),
+          const PopupMenuDivider(),
+          const PopupMenuItem(
+            value: 'help',
+            child: ListTile(leading: Icon(Icons.help_outline), title: Text('What do the lines mean?'), dense: true),
+          ),
         ],
       ),
       IconButton(style: compact, tooltip: 'Previous glyph ( [ )', icon: const Icon(Icons.chevron_left), onPressed: () => stepGlyph(s, -1)),
@@ -839,7 +848,12 @@ class GlyphProperties extends StatelessWidget {
           ],
         ),
         const Divider(height: 24),
-        Text('Cursive connection', style: t.titleSmall),
+        Row(
+          children: [
+            Flexible(child: Text('Cursive connection', style: t.titleSmall)),
+            const HelpButton('cursive'),
+          ],
+        ),
         const SizedBox(height: 4),
         Text(
           'For connected scripts (pixel cursive, Arabic): the next letter is placed so its entry pixel lands on this exit pixel. '
@@ -904,7 +918,12 @@ class GlyphProperties extends StatelessWidget {
           ],
         ),
         const Divider(height: 24),
-        Text('Mark anchors', style: t.titleSmall),
+        Row(
+          children: [
+            Flexible(child: Text('Mark anchors', style: t.titleSmall)),
+            const HelpButton('mark-anchor'),
+          ],
+        ),
         const SizedBox(height: 4),
         Text(
           p.isMark(g)
@@ -974,7 +993,12 @@ class GlyphProperties extends StatelessWidget {
           ],
         ),
         const Divider(height: 24),
-        Text('Onion skin / reference', style: t.titleSmall),
+        Row(
+          children: [
+            Flexible(child: Text('Onion skin / reference', style: t.titleSmall)),
+            const HelpButton('onion-skin'),
+          ],
+        ),
         const SizedBox(height: 6),
         _GlyphPickerField(
           hint: 'Show another glyph faintly (e.g. o)',
@@ -985,7 +1009,12 @@ class GlyphProperties extends StatelessWidget {
           },
         ),
         const Divider(height: 24),
-        Text('Components', style: t.titleSmall),
+        Row(
+          children: [
+            Flexible(child: Text('Components', style: t.titleSmall)),
+            const HelpButton('component'),
+          ],
+        ),
         const SizedBox(height: 4),
         Text('Composite glyphs reuse other glyphs (e.g. é = e + ´) and update automatically when those change.', style: t.bodySmall),
         for (final c in g.components)

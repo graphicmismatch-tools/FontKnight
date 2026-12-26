@@ -43,6 +43,7 @@ class _MarksTabState extends State<MarksTab> {
       children: [
         SectionCard(
           title: 'Accents and vowel signs on letters',
+          help: 'mark-anchor',
           subtitle:
               'Ready-made letters such as é need nothing here. Anchors are for every other combination (x́, m̃), stacked accents, and '
               'Hebrew, Arabic, Thai and Devanagari signs: a mark\'s "_top" anchor lands on the letter\'s "top" anchor.',

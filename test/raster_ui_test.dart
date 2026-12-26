@@ -81,7 +81,7 @@ void main() {
     await settle(tester);
   });
 
-  for (final size in const [Size(1400, 1000), Size(393, 851)]) {
+  for (final size in const [Size(1400, 1000), Size(360, 740)]) {
     testWidgets('every page and tab lays out at $size', (tester) async {
       final s = await start(tester, size);
       s.markAll([s.project.glyphs[1].name, s.project.glyphs[2].name]);

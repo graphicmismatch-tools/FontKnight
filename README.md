@@ -29,6 +29,9 @@ files.
 - **Colour palette**: colour 1 is "ink" and follows the text colour. Other colours become
   COLR/CPAL layers in TTF/OTF and real colours in PNG exports.
 
+**Built-in help** (the ? button or F1): a guide to every page, an illustrated glossary (baseline, cap line,
+x-height, advance, kerning, ligature, …), shortcuts, and search. A small ? beside a setting explains it.
+
 **Languages & scripts**: one-click presets add every character a language needs:
 - English, Western/Central European, Vietnamese
 - Greek, Cyrillic, Armenian, Georgian
@@ -147,5 +150,6 @@ lib/core/      font engine (pure Dart, no Flutter)
   importers.dart     BDF import, sprite-sheet slicing, auto-kerning
   starter.dart       built-in starter font and pixel cursive demo
 lib/ui/        Flutter app (responsive: desktop 3-pane, tablet 2-pane, phone tabs)
+  help_content.dart  all help text: guides, terms, shortcuts
 tool/          sample builder + Python validator
 ```

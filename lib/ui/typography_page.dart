@@ -119,6 +119,7 @@ class _KerningTabState extends State<KerningTab> {
         const SpacingCard(),
         SectionCard(
           title: 'Add kerning pair',
+          help: 'kerning',
           subtitle:
               'Kerning adjusts the space between two specific glyphs (in pixels; negative = tighter). Use @name to kern a whole class.',
           children: [
@@ -182,6 +183,7 @@ class _KerningTabState extends State<KerningTab> {
         ),
         SectionCard(
           title: 'Auto-kerning',
+          help: 'auto-kerning',
           subtitle: 'Measures the pixel profiles of letter pairs and suggests negative kerning where the gap looks too wide (e.g. "To", "LT", "r.").',
           children: [
             Wrap(
@@ -298,6 +300,7 @@ class KernClassesCard extends StatelessWidget {
     final p = s.project;
     return SectionCard(
       title: 'Glyph classes',
+      help: 'glyph-class',
       subtitle:
           'Named groups of glyphs, e.g. @round = O C G Q. Use them as "@round" in kerning pairs and contextual rules. '
           'The same list appears on the Kerning and Contextual tabs.',
@@ -444,6 +447,7 @@ class _LigaturesTabState extends State<LigaturesTab> {
       children: [
         SectionCard(
           title: 'Add ligature',
+          help: 'ligature',
           subtitle:
               'A ligature replaces a sequence of characters with one glyph: "fi" → ﬁ, "->" → →, ":heart:" → ♥ icon. '
               'Leave the target empty to create a new glyph pre-drawn from the parts.',
@@ -547,6 +551,7 @@ class _AlternatesTabState extends State<AlternatesTab> {
       children: [
         SectionCard(
           title: 'Add alternate',
+          help: 'alternate',
           subtitle:
               'Alternates swap one glyph for another when a feature is on: stylistic sets (ss01–ss20), small caps, slashed zero, '
               'Arabic positional forms… Leave the target empty to create a copy you can redraw.',
@@ -688,6 +693,7 @@ class _ContextualTabState extends State<ContextualTab> {
       children: [
         SectionCard(
           title: 'Add contextual rule',
+          help: 'contextual',
           subtitle:
               'Swap a glyph depending on its neighbours, e.g. for pixel cursive: after letters that exit high (@highExit), '
               'use the ".high" version that enters high. Use characters, glyph names or @classes (space separated). '

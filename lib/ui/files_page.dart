@@ -248,6 +248,7 @@ class _FilesPageState extends State<FilesPage> {
 
     final export = SectionCard(
       title: 'Export',
+      help: 'outline-font',
       subtitle: 'Outline fonts work everywhere (Unity, Godot, Unreal, GameMaker, web, Android, iOS, desktop). Bitmap formats suit engines with sprite fonts.',
       children: [
         action(
@@ -310,14 +311,18 @@ class _FilesPageState extends State<FilesPage> {
                 onChanged: (v) => setState(() => _scale = v),
               ),
             ),
-            DropdownButton<BmFormat>(
-              value: _bmFormat,
-              items: const [
-                DropdownMenuItem(value: BmFormat.text, child: Text('BMFont text (.fnt)')),
-                DropdownMenuItem(value: BmFormat.xml, child: Text('BMFont XML (.fnt)')),
-                DropdownMenuItem(value: BmFormat.json, child: Text('BMFont JSON')),
-              ],
-              onChanged: (v) => setState(() => _bmFormat = v!),
+            SizedBox(
+              width: 220,
+              child: DropdownButton<BmFormat>(
+                isExpanded: true,
+                value: _bmFormat,
+                items: const [
+                  DropdownMenuItem(value: BmFormat.text, child: Text('BMFont text (.fnt)')),
+                  DropdownMenuItem(value: BmFormat.xml, child: Text('BMFont XML (.fnt)')),
+                  DropdownMenuItem(value: BmFormat.json, child: Text('BMFont JSON')),
+                ],
+                onChanged: (v) => setState(() => _bmFormat = v!),
+              ),
             ),
             FilterChip(
               avatar: const Icon(Icons.palette_outlined, size: 18),
@@ -436,6 +441,7 @@ class _FilesPageState extends State<FilesPage> {
 
     final project = SectionCard(
       title: 'Project',
+      help: 'project-file',
       subtitle: s.filePath == null
           ? 'Not saved yet'
           : FileIO.projectsLiveInApp

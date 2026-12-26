@@ -58,6 +58,7 @@ class _InfoCard extends StatelessWidget {
     );
     return SectionCard(
       title: 'Font info',
+      help: 'family',
       subtitle: 'Stored in the font\'s name table and shown in font menus.',
       children: [
         f('Family name', m.family, (v) => m.family = v.trim().isEmpty ? 'Untitled' : v.trim()),
@@ -139,6 +140,7 @@ class _MetricsCard extends StatelessWidget {
 
     return SectionCard(
       title: 'Metrics (pixels)',
+      help: 'baseline',
       subtitle:
           'Pixel-perfect sizes for the outline fonts: ${m.height}px, ${m.height * 2}px, ${m.height * 3}px… '
           '(1 pixel = ${m.effectiveUnitsPerPixel} font units, ${m.unitsPerEm} units per em).',
@@ -253,6 +255,7 @@ class _StyleCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return SectionCard(
       title: 'Pixel style (outline fonts)',
+      help: 'outline-font',
       subtitle: 'How each pixel becomes a vector shape in TTF/OTF/WOFF. Bitmap exports always use square pixels.',
       children: [
         SegmentedButton<PixelShape>(
@@ -312,6 +315,7 @@ class _PaletteCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return SectionCard(
       title: 'Colour palette',
+      help: 'ink',
       subtitle:
           'Colour 1 is "ink": it follows the text colour. Other colours become COLR/CPAL colour layers in TTF/OTF '
           '(supported by browsers, Windows, Android, Unity TextMeshPro, Godot…) and real colours in PNG exports.',
@@ -389,6 +393,7 @@ class _CharsetsCardState extends State<_CharsetsCard> {
     final scheme = Theme.of(context).colorScheme;
     return SectionCard(
       title: 'Languages & scripts',
+      help: 'script',
       subtitle: 'Add every character a language needs in one click. Existing glyphs are never overwritten.',
       children: [
         Wrap(

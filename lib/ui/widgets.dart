@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'help_page.dart';
+
 /// Integer field with - / + buttons.
 class IntStepper extends StatelessWidget {
   final String label;
@@ -112,7 +114,10 @@ class SectionCard extends StatelessWidget {
   final String? subtitle;
   final List<Widget> children;
   final Widget? trailing;
-  const SectionCard({super.key, required this.title, required this.children, this.subtitle, this.trailing});
+
+  /// Help term explained by a "?" next to the title.
+  final String? help;
+  const SectionCard({super.key, required this.title, required this.children, this.subtitle, this.trailing, this.help});
 
   @override
   Widget build(BuildContext context) {
@@ -126,7 +131,14 @@ class SectionCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Expanded(child: Text(title, style: t.titleMedium)),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(child: Text(title, style: t.titleMedium)),
+                      if (help != null) HelpButton(help!),
+                    ],
+                  ),
+                ),
                 ?trailing,
               ],
             ),

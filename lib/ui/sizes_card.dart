@@ -65,6 +65,7 @@ class SizesCard extends StatelessWidget {
 
     return SectionCard(
       title: 'Pixel sizes',
+      help: 'strike',
       subtitle:
           'Draw the same font at more than one size, for example 8 px for labels and 16 px for titles. OTB, FON and TTF with '
           'embedded bitmaps hold every size in one file; BDF and PCF export one file per size.',

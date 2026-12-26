@@ -8,6 +8,7 @@ import 'batch_sheet.dart';
 import 'files_page.dart';
 import 'font_page.dart';
 import 'glyphs_page.dart';
+import 'help_page.dart';
 import 'preview_page.dart';
 import 'typography_page.dart';
 
@@ -168,6 +169,7 @@ class _HomePageState extends State<HomePage> {
       const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () => saveProject(context, s),
       const SingleActivator(LogicalKeyboardKey.keyO, control: true): () => openProject(context, s),
       const SingleActivator(LogicalKeyboardKey.keyO, meta: true): () => openProject(context, s),
+      const SingleActivator(LogicalKeyboardKey.f1): () => openHelp(context, page: _index),
     };
     // Shortcuts that are left to the text field while typing (it has its own undo).
     final editing = <ShortcutActivator, VoidCallback>{
@@ -176,8 +178,8 @@ class _HomePageState extends State<HomePage> {
       const SingleActivator(LogicalKeyboardKey.keyY, control: true): s.redo,
       const SingleActivator(LogicalKeyboardKey.keyZ, control: true, shift: true): s.redo,
       const SingleActivator(LogicalKeyboardKey.keyZ, meta: true, shift: true): s.redo,
-      const SingleActivator(LogicalKeyboardKey.slash, shift: true): () => showShortcutsSheet(context),
-      const CharacterActivator('?'): () => showShortcutsSheet(context),
+      const SingleActivator(LogicalKeyboardKey.slash, shift: true): () => openHelp(context, tab: HelpTab.shortcuts),
+      const CharacterActivator('?'): () => openHelp(context, tab: HelpTab.shortcuts),
     };
     if (_index == 0) {
       void tool(Tool t) {
@@ -227,8 +229,8 @@ class _HomePageState extends State<HomePage> {
           IconButton(tooltip: 'Open (Ctrl+O)', onPressed: () => openProject(context, s), icon: const Icon(Icons.folder_open_outlined)),
         IconButton(tooltip: 'Save (Ctrl+S)', onPressed: () => saveProject(context, s), icon: const Icon(Icons.save_outlined)),
         IconButton(
-          tooltip: 'Shortcuts and gestures (?)',
-          onPressed: () => showShortcutsSheet(context),
+          tooltip: 'Help (F1)',
+          onPressed: () => openHelp(context, page: _index),
           icon: const Icon(Icons.help_outline),
         ),
         const SizedBox(width: 8),
@@ -290,79 +292,6 @@ class _HomePageState extends State<HomePage> {
 }
 
 enum _Unsaved { save, discard, cancel }
-
-/// Every keyboard shortcut and pointer gesture, for touch users and the curious.
-void showShortcutsSheet(BuildContext context) {
-  const keys = [
-    ('B', 'Pencil'),
-    ('E', 'Eraser'),
-    ('L', 'Line'),
-    ('R', 'Rectangle'),
-    ('O', 'Ellipse'),
-    ('G', 'Fill'),
-    ('I', 'Pick colour'),
-    ('M', 'Move pixels'),
-    ('[  ]', 'Previous / next glyph'),
-    ('Ctrl+C  /  Ctrl+V', 'Copy / paste the selected glyphs'),
-    ('Ctrl+Shift+V', 'Paste as reference (follows the original)'),
-    ('Ctrl+A  /  Esc', 'Select all glyphs / clear the selection'),
-    ('Ctrl+Z', 'Undo'),
-    ('Ctrl+Y  /  Ctrl+Shift+Z', 'Redo'),
-    ('Ctrl+S', 'Save'),
-    ('Ctrl+O', 'Open'),
-    ('?', 'This list'),
-  ];
-  const gestures = [
-    (Icons.checklist, 'Ctrl/Shift-click, long press', 'Select several glyphs in the list'),
-    (Icons.mouse, 'Right-click', 'Erase while any drawing tool is active'),
-    (Icons.zoom_in, 'Ctrl + scroll wheel', 'Zoom the editor'),
-    (Icons.swipe, 'Two fingers', 'Cancel the current stroke and pan'),
-    (Icons.draw, 'Stylus eraser end', 'Erase'),
-    (Icons.open_in_full, 'Draw outside the box', 'Widens the glyph; above or below asks to make the font taller'),
-  ];
-  showModalBottomSheet(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    builder: (ctx) {
-      final t = Theme.of(ctx).textTheme;
-      return SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.8),
-          child: ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
-            children: [
-              Text('Keyboard shortcuts', style: t.titleMedium),
-              Text('Letter keys work on the Glyphs page and pause while you type in a text box.', style: t.bodySmall),
-              const SizedBox(height: 8),
-              for (final (k, what) in keys)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 3),
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: 190,
-                        child: Text(
-                          k,
-                          style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w700, color: Theme.of(ctx).colorScheme.primary),
-                        ),
-                      ),
-                      Expanded(child: Text(what)),
-                    ],
-                  ),
-                ),
-              const SizedBox(height: 16),
-              Text('Mouse, touch and pen', style: t.titleMedium),
-              for (final (icon, how, what) in gestures)
-                ListTile(dense: true, contentPadding: EdgeInsets.zero, leading: Icon(icon), title: Text(how), subtitle: Text(what)),
-            ],
-          ),
-        ),
-      );
-    },
-  );
-}
 
 class _Logo extends StatelessWidget {
   const _Logo();

@@ -61,6 +61,7 @@ class _SpacingCardState extends State<SpacingCard> {
 
     return SectionCard(
       title: 'Space letters in a word',
+      help: 'bearing',
       subtitle: 'Tap a letter, then adjust it here. Kerning changes only that pair; space before and after changes the letter everywhere.',
       children: [
         Row(
